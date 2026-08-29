@@ -219,12 +219,12 @@
 
 <style>
 .mhead { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
-.mhead h2 { font-size: 17px; margin: 0; font-weight: 900; letter-spacing: .4px; text-transform: uppercase; border-left: 3px solid var(--accent); padding-left: 10px; }
+.mhead h2 { font-family: var(--disp); font-size: 13px; margin: 0; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
 .form { max-width: 460px; display: flex; flex-direction: column; gap: 15px; }
-.form label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 7px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px; }
-.storage { max-width: 520px; margin-top: 20px; background: var(--panel2); border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px; }
-.st-h { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 11px; }
-.bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--panel3); box-shadow: inset 0 0 0 1px var(--line); }
+.form label { font-size: 11px; color: var(--muted); display: block; margin-bottom: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
+.storage { max-width: 520px; margin-top: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; }
+.st-h { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 11px; }
+.bar { display: flex; height: 11px; border-radius: 6px; overflow: hidden; background: var(--surface2); border: 1px solid var(--border); }
 .bar .seg { height: 100%; transition: width .3s; }
 .bar .seg.profile { background: var(--accent); }
 .bar .seg.cache { background: var(--blue); }

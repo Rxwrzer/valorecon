@@ -54,7 +54,7 @@
 
 <style>
 .stat { text-align: center; line-height: 1.12; }
-.sv { font-weight: 900; font-size: 15px; letter-spacing: .2px; }
-.sl { font-size: 8.5px; color: var(--dim); text-transform: uppercase; letter-spacing: .7px; margin-top: 2px; font-weight: 800; }
-.ksub { font-size: 9.5px; color: var(--muted); font-weight: 700; margin-top: 1px; }
+.sv { font-family: var(--disp); font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums; }
+.sl { font-size: 9px; color: var(--dim); text-transform: uppercase; letter-spacing: .4px; margin-top: 2px; font-weight: 700; }
+.ksub { font-size: 9.5px; color: var(--muted); font-weight: 600; margin-top: 1px; font-variant-numeric: tabular-nums; }
 </style>

@@ -38,25 +38,17 @@
 .rank {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 3px 9px 3px 5px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--tier, #5a5a5a) 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tier, #5a5a5a) 32%, transparent);
+  gap: 8px;
+  padding: 2px 4px;
 }
-.rank-small {
-  gap: 7px;
-  padding: 2px 8px 2px 4px;
-  background: transparent;
-  box-shadow: none;
-}
+.rank-small { gap: 7px; }
 .t {
-  font-weight: 900;
-  font-size: 12px;
-  line-height: 1.1;
+  font-family: var(--disp);
+  font-weight: 700;
+  font-size: 12.5px;
+  line-height: 1.15;
   text-transform: uppercase;
-  letter-spacing: .3px;
-  text-shadow: 0 0 10px color-mix(in srgb, var(--tier, #5a5a5a) 45%, transparent);
+  letter-spacing: .2px;
 }
-.rr { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .3px; }
+.rr { color: var(--dim); font-size: 10px; font-weight: 600; letter-spacing: .2px; }
 </style>

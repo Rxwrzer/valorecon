@@ -192,67 +192,64 @@
 header {
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 12px 20px;
+  gap: 24px;
+  padding: 0 22px;
+  height: 56px;
   position: relative;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, #15171f, #101218);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   flex-shrink: 0;
-}
-header::after {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; bottom: -1px;
-  height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent 42%);
 }
 
 .logo {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 900;
-  letter-spacing: .5px;
+  font-family: var(--disp);
+  font-weight: 800;
+  letter-spacing: .2px;
   font-size: 15px;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 .logo .mark {
-  width: 24px; height: 24px;
-  border-radius: 7px;
+  width: 22px; height: 22px;
+  border-radius: 6px;
   background: var(--accent);
   display: grid;
   place-items: center;
-  box-shadow: 0 0 16px -2px var(--accent);
   flex-shrink: 0;
 }
-.logo .mark svg { width: 14px; height: 14px; }
+.logo .mark svg { width: 12px; height: 12px; }
 .logo b { color: var(--accent); }
 
 nav {
   display: flex;
   gap: 2px;
-  margin-left: 6px;
+  margin-left: 2px;
+  align-self: stretch;
 }
 nav button {
+  position: relative;
   background: none;
   border: 0;
   color: var(--muted);
-  padding: 8px 14px;
-  border-radius: 8px;
+  padding: 0 14px;
   cursor: pointer;
   font: inherit;
-  font-weight: 800;
-  letter-spacing: .3px;
-  transition: color .15s, background .15s;
-  text-transform: uppercase;
-  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .2px;
+  transition: color .15s;
+  font-size: 13px;
 }
-nav button:hover { color: var(--text); background: var(--panel2); }
-nav button.active {
-  color: #fff;
-  background: color-mix(in srgb, var(--accent) 16%, var(--panel2));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+nav button:hover { color: var(--text); }
+nav button.active { color: var(--text); }
+nav button.active::after {
+  content: "";
+  position: absolute;
+  left: 14px; right: 14px; bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
 }
 
 .header-right {
@@ -263,22 +260,20 @@ nav button.active {
 }
 
 .update-pill {
-  background: color-mix(in srgb, var(--accent) 20%, var(--panel2));
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent);
+  border: 0;
   color: #fff;
-  font-weight: 800;
+  font-weight: 700;
   font-size: 11.5px;
-  text-transform: uppercase;
-  letter-spacing: .3px;
+  letter-spacing: .2px;
   padding: 6px 12px;
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 0 14px -4px var(--accent);
   transition: background .15s;
   animation: pillin .3s ease;
 }
-.update-pill:hover { background: color-mix(in srgb, var(--accent) 32%, var(--panel2)); }
+.update-pill:hover { background: var(--accent2); }
 .update-pill:disabled { opacity: .6; cursor: default; }
 @keyframes pillin { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
@@ -295,39 +290,32 @@ nav button.active {
 .pin-btn:hover { color: var(--text); border-color: var(--line2); }
 .pin-btn.pin-active {
   color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border2));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .status {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 700;
-  padding: 6px 13px;
+  font-weight: 600;
+  padding: 6px 12px;
   border-radius: 8px;
-  text-transform: uppercase;
-  letter-spacing: .4px;
-  background: var(--panel2);
-  box-shadow: inset 0 0 0 1px var(--line);
+  letter-spacing: .2px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
   white-space: nowrap;
 }
 .dot {
-  width: 8px; height: 8px;
+  width: 7px; height: 7px;
   border-radius: 50%;
   background: #4b5160;
   flex-shrink: 0;
 }
-.dot.on {
-  background: var(--good);
-  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--good) 70%, transparent);
-}
-.dot.warn {
-  background: var(--warn);
-  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--warn) 60%, transparent);
-}
+.dot.on { background: var(--good); }
+.dot.warn { background: var(--warn); }
 .dot.off { background: #4b5160; }
 
 .version-badge {
