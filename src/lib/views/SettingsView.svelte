@@ -1,6 +1,6 @@
 <svelte:options runes={true} />
 <script lang="ts">
-  import { api, type AppSettings } from "$lib/api";
+  import { api, type AppSettings, type CacheInfo } from "$lib/api";
   import { check } from "@tauri-apps/plugin-updater";
 
   let settings = $state<AppSettings | null>(null);
@@ -9,6 +9,10 @@
   let pollSeconds = $state(7);
   let henrikRateLimit = $state(30);
   let liveUseHenrik = $state(false);
+  let cacheCapMb = $state(25);
+  let cache = $state<CacheInfo | null>(null);
+  let freeMbInput = $state(10);
+  let cacheBusy = $state(false);
   let saved = $state(false);
   let saving = $state(false);
   let updateStatus = $state<"idle" | "checking" | "available" | "uptodate" | "installing" | "error">("idle");
@@ -21,9 +25,29 @@
       pollSeconds = settings.poll_seconds || 7;
       henrikRateLimit = settings.henrik_rate_limit ?? 30;
       liveUseHenrik = settings.live_use_henrik ?? false;
+      cacheCapMb = settings.cache_cap_mb ?? 25;
     } catch {}
+    loadCache();
   }
   load();
+
+  async function loadCache() {
+    try { cache = await api.cacheInfo(); } catch {}
+  }
+  function fmtMB(bytes: number): string {
+    return (bytes / (1024 * 1024)).toFixed(bytes < 1024 * 1024 ? 2 : 1) + " MB";
+  }
+  async function freeCache() {
+    if (cacheBusy || freeMbInput <= 0) return;
+    cacheBusy = true;
+    try { await api.cacheFree(freeMbInput); await loadCache(); } catch {}
+    cacheBusy = false;
+  }
+  async function clearCache() {
+    cacheBusy = true;
+    try { await api.cacheClear(); await loadCache(); } catch {}
+    cacheBusy = false;
+  }
 
   async function save() {
     saving = true;
@@ -34,6 +58,7 @@
         poll_seconds: pollSeconds,
         henrik_rate_limit: henrikRateLimit,
         live_use_henrik: liveUseHenrik,
+        cache_cap_mb: cacheCapMb,
       });
       keyInput = "";
       saved = true;
@@ -123,6 +148,40 @@
       {#if saved}<span class="ok" style="margin-left:12px">Saved.</span>{/if}
     </div>
 
+    {#if cache}
+      {@const cap = cache.cap_bytes}
+      {@const used = cache.cache_bytes + cache.profile_bytes}
+      {@const denom = Math.max(cap, used, 1)}
+      <div class="storage">
+        <div class="st-h">Local storage <span class="muted">— stored on this PC only, never uploaded</span></div>
+        <div class="bar">
+          <div class="seg profile" style="width:{(cache.profile_bytes / denom) * 100}%"></div>
+          <div class="seg cache" style="width:{(cache.cache_bytes / denom) * 100}%"></div>
+        </div>
+        <div class="legend">
+          <span><i class="dot profile"></i> Your profile data <b>{fmtMB(cache.profile_bytes)}</b></span>
+          <span><i class="dot cache"></i> Cached lobbies <b>{fmtMB(cache.cache_bytes)}</b> <span class="muted">({cache.cache_matches} matches)</span></span>
+          <span class="muted">of {fmtMB(cap)} cap</span>
+        </div>
+        <div class="st-controls">
+          <label class="inl">Cache cap
+            <input type="number" min="5" max="500" bind:value={cacheCapMb} style="width:70px" /> MB
+          </label>
+          <span class="muted" style="font-size:11px">applied on Save</span>
+          <span class="grow"></span>
+          <label class="inl">Free
+            <input type="number" min="1" bind:value={freeMbInput} style="width:62px" /> MB
+          </label>
+          <button class="ghost sm" onclick={freeCache} disabled={cacheBusy}>Free up</button>
+          <button class="ghost sm danger" onclick={clearCache} disabled={cacheBusy}>Clear all</button>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:9px;line-height:1.5">
+          Cached lobby stats make repeat lobbies load instantly. When the cap is reached the
+          <b>oldest</b> cached matches are removed first. These controls never touch your profile data.
+        </div>
+      </div>
+    {/if}
+
     <div class="privacy">
       <div class="privacy-h">Privacy &amp; Safety</div>
       <p>
@@ -163,7 +222,22 @@
 .mhead h2 { font-size: 17px; margin: 0; font-weight: 900; letter-spacing: .4px; text-transform: uppercase; border-left: 3px solid var(--accent); padding-left: 10px; }
 .form { max-width: 460px; display: flex; flex-direction: column; gap: 15px; }
 .form label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 7px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px; }
-.privacy { max-width: 520px; margin-top: 22px; background: var(--panel2); border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px; }
+.storage { max-width: 520px; margin-top: 20px; background: var(--panel2); border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px; }
+.st-h { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 11px; }
+.bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--panel3); box-shadow: inset 0 0 0 1px var(--line); }
+.bar .seg { height: 100%; transition: width .3s; }
+.bar .seg.profile { background: var(--accent); }
+.bar .seg.cache { background: var(--blue); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 9px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.legend b { color: var(--text); font-variant-numeric: tabular-nums; }
+.legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+.legend .dot.profile { background: var(--accent); }
+.legend .dot.cache { background: var(--blue); }
+.st-controls { display: flex; align-items: center; gap: 9px; margin-top: 13px; flex-wrap: wrap; }
+.st-controls .inl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: none; letter-spacing: 0; margin: 0; }
+.st-controls .inl input { width: auto; }
+.st-controls .grow { flex: 1; }
+.privacy { max-width: 520px; margin-top: 20px; background: var(--panel2); border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px; }
 .privacy-h { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 9px; }
 .privacy p { margin: 0 0 9px; font-size: 12px; line-height: 1.5; color: var(--dim); }
 .privacy p:last-child { margin-bottom: 0; }

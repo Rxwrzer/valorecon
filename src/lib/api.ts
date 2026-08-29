@@ -103,7 +103,15 @@ export interface AppSettings {
   always_on_top: boolean;
   henrik_rate_limit: number;
   live_use_henrik: boolean;
+  cache_cap_mb: number;
   version: string;
+}
+
+export interface CacheInfo {
+  cache_bytes: number;
+  cache_matches: number;
+  profile_bytes: number;
+  cap_bytes: number;
 }
 
 export interface PullStatus {
@@ -179,6 +187,12 @@ export const api = {
 
   setAlwaysOnTop: (enabled: boolean): Promise<void> =>
     invoke("set_always_on_top", { enabled }),
+
+  cacheInfo: (): Promise<CacheInfo> => invoke("cache_info"),
+  cacheFree: (mb: number): Promise<{ freed_bytes: number; cache_bytes: number; cache_matches: number }> =>
+    invoke("cache_free", { mb }),
+  cacheClear: (): Promise<{ cache_bytes: number; cache_matches: number }> =>
+    invoke("cache_clear"),
 };
 
 // ── Event listener ─────────────────────────────────────────────────────────

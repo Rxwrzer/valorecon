@@ -354,6 +354,7 @@ pub async fn get_settings(tracker: State<'_, AppTracker>) -> Result<AppSettings,
         always_on_top: s.always_on_top,
         henrik_rate_limit: s.henrik_rate_limit,
         live_use_henrik: s.live_use_henrik,
+        cache_cap_mb: s.cache_cap_mb,
         version: env!("CARGO_PKG_VERSION").to_string(),
     })
 }
@@ -389,6 +390,13 @@ pub async fn save_settings(
     if let Some(v) = data.get("live_use_henrik").and_then(|v| v.as_bool()) {
         t.settings.live_use_henrik = v;
     }
+    if let Some(v) = data.get("cache_cap_mb").and_then(|v| v.as_u64()) {
+        let new_cap = v.clamp(5, 500);
+        if t.settings.cache_cap_mb != new_cap {
+            t.settings.cache_cap_mb = new_cap;
+            t.match_stats_cache.set_cap_mb(new_cap);
+        }
+    }
     t.settings.save();
     let s = &t.settings;
     Ok(AppSettings {
@@ -405,8 +413,53 @@ pub async fn save_settings(
         always_on_top: s.always_on_top,
         henrik_rate_limit: s.henrik_rate_limit,
         live_use_henrik: s.live_use_henrik,
+        cache_cap_mb: s.cache_cap_mb,
         version: env!("CARGO_PKG_VERSION").to_string(),
     })
+}
+
+// ── Local cache (on-disk, this PC only) ────────────────────────────────────────
+
+/// Sum of file sizes under %APPDATA%/ValoRecon/profile (your own pulled games).
+fn profile_bytes() -> u64 {
+    let dir = crate::store::profile::profile_store_dir();
+    std::fs::read_dir(&dir).ok().map(|rd| {
+        rd.filter_map(|e| e.ok())
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum()
+    }).unwrap_or(0)
+}
+
+#[tauri::command]
+pub async fn cache_info(tracker: State<'_, AppTracker>) -> Result<serde_json::Value, String> {
+    let t = tracker.lock().await;
+    Ok(serde_json::json!({
+        "cache_bytes": t.match_stats_cache.used_bytes(),
+        "cache_matches": t.match_stats_cache.matches(),
+        "profile_bytes": profile_bytes(),
+        "cap_bytes": t.match_stats_cache.cap_bytes(),
+    }))
+}
+
+/// Free at least `mb` MB of cached lobby data, oldest first.
+#[tauri::command]
+pub async fn cache_free(tracker: State<'_, AppTracker>, mb: u64) -> Result<serde_json::Value, String> {
+    let mut t = tracker.lock().await;
+    let freed = t.match_stats_cache.free_bytes(mb.saturating_mul(1024 * 1024));
+    Ok(serde_json::json!({
+        "freed_bytes": freed,
+        "cache_bytes": t.match_stats_cache.used_bytes(),
+        "cache_matches": t.match_stats_cache.matches(),
+    }))
+}
+
+/// Wipe all cached lobby data (does NOT touch your profile store).
+#[tauri::command]
+pub async fn cache_clear(tracker: State<'_, AppTracker>) -> Result<serde_json::Value, String> {
+    let mut t = tracker.lock().await;
+    t.match_stats_cache.clear();
+    Ok(serde_json::json!({ "cache_bytes": 0, "cache_matches": 0 }))
 }
 
 #[tauri::command]

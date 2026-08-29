@@ -126,5 +126,6 @@ pub struct AppSettings {
     pub always_on_top: bool,
     pub henrik_rate_limit: u32,
     pub live_use_henrik: bool,
+    pub cache_cap_mb: u64,
     pub version: String,
 }

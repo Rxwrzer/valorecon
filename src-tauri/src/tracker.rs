@@ -56,9 +56,9 @@ pub struct Tracker {
     // In-memory caches
     mmr_cache: HashMap<String, (std::time::Instant, PlayerResolve)>,
     stats_cache: HashMap<String, (std::time::Instant, Option<PlayerStats>)>,
-    // match_id -> per-puuid statline map (avoids refetching a match shared by
-    // several players in the lobby).
-    match_stats_cache: HashMap<String, serde_json::Map<String, serde_json::Value>>,
+    // Persistent match_id -> per-puuid statline cache (avoids refetching a match
+    // shared by several players in the lobby, and survives restarts).
+    pub match_stats_cache: crate::store::cache::MatchCache,
     name_cache: HashMap<String, String>,
 }
 
@@ -66,6 +66,10 @@ impl Tracker {
     pub fn new() -> Self {
         let settings = Settings::load();
         let henrik_limiter = new_henrik_limiter(settings.henrik_rate_limit);
+        let match_stats_cache = crate::store::cache::MatchCache::open(
+            &crate::store::cache::cache_dir(),
+            settings.cache_cap_mb,
+        );
         Self {
             settings,
             state: AppState { phase: "offline".into(), ..Default::default() },
@@ -77,7 +81,7 @@ impl Tracker {
             stats_busy: Arc::new(AtomicBool::new(false)),
             mmr_cache: HashMap::new(),
             stats_cache: HashMap::new(),
-            match_stats_cache: HashMap::new(),
+            match_stats_cache,
             name_cache: HashMap::new(),
         }
     }
@@ -568,8 +572,8 @@ async fn fetch_player_stats(
         }
 
         let statmap_opt = {
-            let t = tracker.lock().await;
-            t.match_stats_cache.get(mid).cloned()
+            let mut t = tracker.lock().await;
+            t.match_stats_cache.get_lines(mid)
         };
 
         let statmap = match statmap_opt {
@@ -596,6 +600,9 @@ async fn fetch_player_stats(
             apply_stats(&tracker, &app, &puuid, partial).await;
         }
     }
+
+    // Persist any newly-cached matches (debounced to ~once/15s).
+    tracker.lock().await.match_stats_cache.maybe_save();
 
     // Merge Henrik results (they've been running in parallel — await now).
     if let Some(task) = henrik_task {
@@ -629,13 +636,13 @@ async fn fetch_player_stats(
 /// and sets party_group / party_confirmed in-place on the player list.
 fn detect_parties_in_place(
     players: &mut Vec<MatchPlayer>,
-    match_cache: &HashMap<String, serde_json::Map<String, serde_json::Value>>,
+    match_cache: &crate::store::cache::MatchCache,
 ) {
     let puuids: Vec<&str> = players.iter().map(|p| p.puuid.as_str()).collect();
 
     // party_uuid -> set of lobby puuids that appeared together under that party id.
     let mut confirmed: HashMap<String, Vec<String>> = HashMap::new();
-    for statmap in match_cache.values() {
+    for statmap in match_cache.values_lines() {
         let mut by_party: HashMap<&str, Vec<String>> = HashMap::new();
         for &puuid in &puuids {
             if let Some(line) = statmap.get(puuid) {
@@ -685,10 +692,10 @@ fn detect_parties_in_place(
 /// emit a state-updated event if anything changed.
 async fn detect_parties(tracker: &Arc<Mutex<Tracker>>, app: &tauri::AppHandle) {
     let changed = {
-        let mut t = tracker.lock().await;
-        let cache = t.match_stats_cache.clone();
+        let mut guard = tracker.lock().await;
+        let t = &mut *guard; // disjoint field borrows: players (mut) + cache (shared)
         for p in &mut t.state.players { p.party_group = 0; p.party_confirmed = false; }
-        detect_parties_in_place(&mut t.state.players, &cache);
+        detect_parties_in_place(&mut t.state.players, &t.match_stats_cache);
         true // always emit — groupings only appear, never regress mid-match
     };
     if changed {

@@ -19,12 +19,15 @@ pub struct Settings {
     pub henrik_rate_limit: u32,
     #[serde(default)]
     pub live_use_henrik: bool,
+    #[serde(default = "default_cache_cap_mb")]
+    pub cache_cap_mb: u64,
 }
 
 fn default_poll() -> u64 { 7 }
 fn default_pull_target() -> i32 { 50 }
 fn default_pull_source() -> String { "riot".into() }
 fn default_henrik_rate_limit() -> u32 { 30 }
+fn default_cache_cap_mb() -> u64 { 25 }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -37,6 +40,7 @@ impl Default for Settings {
             always_on_top: false,
             henrik_rate_limit: 30,
             live_use_henrik: false,
+            cache_cap_mb: 25,
         }
     }
 }

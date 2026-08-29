@@ -13,6 +13,7 @@ mod riot {
 mod henrik;
 mod store {
     pub mod profile;
+    pub mod cache;
 }
 
 use std::sync::Arc;
@@ -42,6 +43,9 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::set_always_on_top,
+            commands::cache_info,
+            commands::cache_free,
+            commands::cache_clear,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
