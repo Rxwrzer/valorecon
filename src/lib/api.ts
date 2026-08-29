@@ -67,6 +67,7 @@ export interface RRHistoryPoint {
   date_ms: number;
   agent: string;
   agent_icon: string;
+  result: "" | "win" | "loss" | "draw";
   kills: number;
   deaths: number;
   assists: number;

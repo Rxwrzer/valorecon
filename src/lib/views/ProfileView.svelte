@@ -262,20 +262,23 @@
     <div class="dempty">No competitive games found this act.</div>
   {:else}
     <div class="matches">
-      {#each [...profile.history].reverse() as h}
-        {@const up = h.rr_change >= 0}
+      {#each profile.history as h}
         {@const hasStats = h.kills >= 0}
-        <div class="m {up ? 'win' : 'loss'}">
+        {@const up = h.rr_change >= 0}
+        {@const outcome = h.result || (up ? "win" : "loss")}
+        {@const label = outcome === "win" ? "Won" : outcome === "draw" ? "Draw" : "Lost"}
+        <div class="m {outcome}">
           <span class="stripe"></span>
           <span class="face" style="background:{agentColor(h.agent)}">
             {monogram(h.agent)}
             {#if h.agent_icon}<img src={h.agent_icon} alt="" onerror={hideImg} />{/if}
           </span>
           <div class="who"><div class="agn">{h.agent || h.map_name}</div><div class="mp">{h.agent ? h.map_name : h.tier_name}</div></div>
-          <div class="result"><div class="rr2 mono">{h.rr_after} RR</div><div class="wl">{up ? "Gain" : "Loss"}</div></div>
+          <div class="result"><div class="rr2 mono">{label}</div><div class="wl">{h.rr_after} RR</div></div>
           <div class="kda">
             {#if hasStats}
-              <div class="nums mono"><b>{h.kills}</b> / {h.deaths} / {h.assists}</div><div class="kdr mono">HS {h.hs}%</div>
+              <div class="nums mono"><b>{h.kills}</b> / {h.deaths} / {h.assists}</div>
+              <div class="kdr mono">{h.deaths > 0 ? (h.kills / h.deaths).toFixed(2) : h.kills.toFixed(2)} KD</div>
             {:else}<div class="nums muted">—</div>{/if}
           </div>
           <div class="acs"><div class="v2 {up ? 'g' : 'b'} mono">{up ? "+" : ""}{h.rr_change}</div><div class="l2">RR Δ</div></div>
@@ -364,7 +367,7 @@
   .m { display: grid; grid-template-columns: 4px 44px 1.4fr 96px 1.1fr 70px 66px; gap: 14px; align-items: center;
     background: linear-gradient(90deg, color-mix(in srgb, var(--rc) 8%, var(--panel)), var(--panel) 42%);
     border: 1px solid var(--line); border-radius: 11px; padding: 9px 15px 9px 0; transition: transform .12s, border-color .15s; }
-  .m.win { --rc: var(--good); } .m.loss { --rc: var(--bad); }
+  .m.win { --rc: var(--good); } .m.loss { --rc: var(--bad); } .m.draw { --rc: var(--warn); }
   .m:hover { transform: translateX(2px); border-color: color-mix(in srgb, var(--rc) 40%, var(--line2)); }
   .m .stripe { align-self: stretch; border-radius: 11px 0 0 11px; background: var(--rc); margin: -9px 0; }
   .m .face { position: relative; width: 44px; height: 44px; border-radius: 9px; display: grid; place-items: center; font-weight: 900; font-size: 15px; color: #0c0d12; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); overflow: hidden; }
@@ -374,6 +377,7 @@
   .m .who .mp { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .3px; margin-top: 1px; }
   .m .result { text-align: center; }
   .m .result .rr2 { font-weight: 900; font-size: 15px; }
+  .m.win .result .rr2 { color: var(--good); } .m.loss .result .rr2 { color: var(--bad); } .m.draw .result .rr2 { color: var(--warn); }
   .m .result .wl { font-size: 9.5px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--dim); margin-top: 2px; }
   .m .kda .nums { font-size: 14px; font-weight: 700; } .m .kda .nums b { font-weight: 900; }
   .m .kda .kdr { font-size: 11px; color: var(--muted); font-weight: 700; margin-top: 1px; }

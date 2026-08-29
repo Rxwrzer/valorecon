@@ -61,13 +61,17 @@
     let k = 0, d = 0, a = 0, score = 0, rounds = 0, dmg = 0, hsW = 0, wW = 0, wins = 0, decided = 0;
     const agentCount: Record<string, number> = {};
     const agentIcon: Record<string, string> = {};
+    const isDraw = (g: typeof gs[number]) => g.my_rounds > 0 && g.my_rounds === g.enemy_rounds;
     for (const g of gs) {
       k += g.kills; d += g.deaths; a += g.assists;
       score += g.score || 0; rounds += g.rounds || 0; dmg += g.damage || 0;
       const w = g.rounds || 1;
       hsW += (g.hs || 0) * w; wW += w;
-      if (g.won === true) { wins++; decided++; }
-      else if (g.won === false) { decided++; }
+      // Draws count as neither a win nor a loss.
+      if (!isDraw(g)) {
+        if (g.my_rounds > g.enemy_rounds) { wins++; decided++; }
+        else { decided++; }
+      }
       if (g.agent) {
         agentCount[g.agent] = (agentCount[g.agent] ?? 0) + 1;
         if (g.agent_icon) agentIcon[g.agent] = g.agent_icon;
@@ -77,7 +81,8 @@
     const topAgent = Object.entries(agentCount).sort((x, y) => y[1] - x[1])[0]?.[0] ?? "—";
     const topAgentGames = topAgent === "—" ? 0 : agentCount[topAgent];
     // oldest → newest for the form strip; cap to the last 10 so the strip stays tidy.
-    const form = [...gs].reverse().map((g) => g.won).slice(-10);
+    // Draws render as a neutral pip (null).
+    const form = [...gs].reverse().map((g) => isDraw(g) ? null : g.my_rounds > g.enemy_rounds).slice(-10);
     return {
       games: n,
       kda: d > 0 ? ((k + a) / d).toFixed(2) : (k + a).toFixed(2),
@@ -229,10 +234,10 @@
   {:else}
     <div class="matches">
       {#each result.matches! as g}
-        {@const won = g.won === true}
-        {@const lost = g.won === false}
+        {@const draw = g.my_rounds > 0 && g.my_rounds === g.enemy_rounds}
+        {@const won = !draw && g.my_rounds > g.enemy_rounds}
         {@const macs = g.rounds > 0 ? Math.round(g.score / g.rounds) : null}
-        <div class="m {won ? 'win' : lost ? 'loss' : 'tie'}">
+        <div class="m {draw ? 'draw' : won ? 'win' : 'loss'}">
           <span class="stripe"></span>
           <span class="face" style="background:{agentColor(g.agent)}">
             {monogram(g.agent)}
@@ -244,7 +249,7 @@
           </div>
           <div class="result">
             <div class="rr2 mono">{g.my_rounds}–{g.enemy_rounds}</div>
-            <div class="wl">{won ? "Victory" : lost ? "Defeat" : "—"}</div>
+            <div class="wl">{draw ? "Draw" : won ? "Victory" : "Defeat"}</div>
           </div>
           <div class="kda">
             <div class="nums mono"><b>{g.kills}</b> / {g.deaths} / {g.assists}</div>
@@ -329,7 +334,7 @@
   .m { display: grid; grid-template-columns: 4px 44px 1.4fr 96px 1.1fr 70px 66px; gap: 14px; align-items: center;
     background: linear-gradient(90deg, color-mix(in srgb, var(--rc) 8%, var(--panel)), var(--panel) 42%);
     border: 1px solid var(--line); border-radius: 11px; padding: 9px 15px 9px 0; transition: transform .12s, border-color .15s; }
-  .m.win { --rc: var(--good); } .m.loss { --rc: var(--bad); } .m.tie { --rc: var(--line2); }
+  .m.win { --rc: var(--good); } .m.loss { --rc: var(--bad); } .m.draw { --rc: var(--warn); }
   .m:hover { transform: translateX(2px); border-color: color-mix(in srgb, var(--rc) 40%, var(--line2)); }
   .m .stripe { align-self: stretch; border-radius: 11px 0 0 11px; background: var(--rc); margin: -9px 0; }
   .m .face { position: relative; width: 44px; height: 44px; border-radius: 9px; display: grid; place-items: center; font-weight: 900; font-size: 15px; color: #0c0d12; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); overflow: hidden; }
@@ -342,7 +347,7 @@
   .m .who .mp { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .3px; margin-top: 1px; }
   .m .result { text-align: center; }
   .m .result .rr2 { font-weight: 900; font-size: 15px; letter-spacing: .5px; }
-  .m.win .result .rr2 { color: var(--good); } .m.loss .result .rr2 { color: var(--bad); }
+  .m.win .result .rr2 { color: var(--good); } .m.loss .result .rr2 { color: var(--bad); } .m.draw .result .rr2 { color: var(--warn); }
   .m .result .wl { font-size: 9.5px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--dim); margin-top: 2px; }
   .m .kda .nums { font-size: 14px; font-weight: 700; } .m .kda .nums b { font-weight: 900; }
   .m .kda .kdr { font-size: 11px; color: var(--muted); font-weight: 700; margin-top: 1px; }

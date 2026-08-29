@@ -210,6 +210,12 @@ pub fn extract_all_match_stats(data: &Value) -> serde_json::Map<String, Value> {
             .max_by_key(|team| team.get("roundsWon").and_then(|v| v.as_i64()).unwrap_or(0))
             .and_then(|team| team.get("teamId").and_then(|v| v.as_str()).map(|s| s.to_string()))
     }).unwrap_or_default();
+    // Draw = no team flagged won and both teams have equal (non-zero) rounds.
+    let is_draw = teams.map(|t| {
+        let no_winner = !t.iter().any(|tm| tm.get("won").and_then(|v| v.as_bool()).unwrap_or(false));
+        let r: Vec<i64> = t.iter().map(|tm| tm.get("roundsWon").and_then(|v| v.as_i64()).unwrap_or(0)).collect();
+        no_winner && r.len() == 2 && r[0] == r[1] && r[0] > 0
+    }).unwrap_or(false);
 
     // ACS source: roundResults[i].playerStats[j].score summed across all rounds.
     // This is the per-round combat score (~50-500 per round) and is the correct
@@ -289,7 +295,7 @@ pub fn extract_all_match_stats(data: &Value) -> serde_json::Map<String, Value> {
             "kills": kills, "deaths": deaths, "assists": assists,
             "score": score, "damage": damage, "rounds": total_match_rounds,
             "headshots": hs, "bodyshots": bs, "legshots": ls,
-            "won": won, "party": party_id, "agent": agent,
+            "won": won, "draw": is_draw, "party": party_id, "agent": agent,
         }));
     }
     out

@@ -63,6 +63,15 @@ pub async fn refresh_profile(tracker: State<'_, AppTracker>) -> Result<serde_jso
                 .unwrap_or_else(|| r.map.rsplit('/').next().unwrap_or("").to_string());
             let tier_name = content.map(|c| c.tier(r.tier).name).unwrap_or_default();
 
+            // Actual match result (win/loss/draw) from the store, when we have it.
+            let result = match store.record(&r.match_id) {
+                Some(rec) => {
+                    if rec.get("draw").and_then(|v| v.as_bool()).unwrap_or(false) { "draw" }
+                    else if rec.get("won").and_then(|v| v.as_bool()).unwrap_or(false) { "win" }
+                    else { "loss" }
+                }
+                None => "",
+            };
             // Per-game stats from the store (present only for deep-pulled games).
             let (agent, agent_icon, kills, deaths, assists, hs_pct) = match store.record(&r.match_id) {
                 Some(rec) => {
@@ -94,6 +103,7 @@ pub async fn refresh_profile(tracker: State<'_, AppTracker>) -> Result<serde_jso
                 "date_ms": r.date_ms,
                 "agent": agent,
                 "agent_icon": agent_icon,
+                "result": result,
                 "kills": kills,
                 "deaths": deaths,
                 "assists": assists,

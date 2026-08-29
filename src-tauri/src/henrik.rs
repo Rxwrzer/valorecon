@@ -337,6 +337,7 @@ pub fn parse_stored_matches(data: &Value, _puuid: &str) -> (Vec<serde_json::Map<
         let blue = team_rc("blue");
         let team = stats.get("team").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
         let won = match team.as_str() { "red" => red > blue, "blue" => blue > red, _ => false };
+        let draw = red > 0 && red == blue;
 
         // Real per-game season UUID — matches content's current_season for act filtering.
         let season = meta.get("season").and_then(|s| s.get("id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -360,6 +361,7 @@ pub fn parse_stored_matches(data: &Value, _puuid: &str) -> (Vec<serde_json::Map<
         row.insert("bodyshots".into(), bs.into());
         row.insert("legshots".into(), ls.into());
         row.insert("won".into(), won.into());
+        row.insert("draw".into(), draw.into());
         row.insert("agent".into(), agent.into());
         row.insert("season".into(), season.into());
         row.insert("started_at".into(), started_at.into());
