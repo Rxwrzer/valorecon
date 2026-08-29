@@ -62,18 +62,24 @@
     const wins = c.filter((h) => h.rr_change > 0).length;
     return { pips: c.map((h) => h.rr_change >= 0), wins, losses: c.length - wins, n: c.length };
   });
+  // Chart is drawn in real pixels (width bound to its container) so nothing is
+  // stretched, and the Y scale keeps a minimum span so small RR swings stay small.
+  let chartW = $state(600);
   const chart = $derived.by(() => {
     const h = chrono;
     if (h.length < 2) return null;
-    const W = 1000, H = 150, pad = 8;
+    const W = Math.max(chartW, 200), H = 96, padX = 3, padY = 12;
     const ys = h.map((x) => x.elo);
-    const min = Math.min(...ys), max = Math.max(...ys), sp = (max - min) || 1;
-    const X = (i: number) => pad + (i / (h.length - 1)) * (W - 2 * pad);
-    const Y = (v: number) => pad + (1 - (v - min) / sp) * (H - 2 * pad);
-    const line = h.map((x, i) => `${X(i).toFixed(1)},${Y(x.elo).toFixed(1)}`).join(" ");
-    const area = `${pad},${H - pad} ${line} ${W - pad},${H - pad}`;
-    const dots = h.map((x, i) => ({ x: X(i), y: Y(x.elo), up: x.rr_change >= 0 }));
-    return { W, H, line, area, dots };
+    const dmin = Math.min(...ys), dmax = Math.max(...ys);
+    const span = Math.max(dmax - dmin, 100); // floor so a calm act doesn't fill the height
+    const mid = (dmax + dmin) / 2, lo = mid - span / 2, hi = mid + span / 2;
+    const X = (i: number) => padX + (i / (h.length - 1)) * (W - 2 * padX);
+    const Y = (v: number) => padY + (1 - (v - lo) / (hi - lo)) * (H - 2 * padY);
+    const pts = h.map((x, i) => [X(i), Y(x.elo)] as const);
+    const line = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+    const area = `${padX},${H - padY} ${line} ${(W - padX).toFixed(1)},${(H - padY).toFixed(1)}`;
+    const dots = pts.map((p, i) => ({ x: p[0], y: p[1], up: h[i].rr_change >= 0 }));
+    return { W, H, line, area, dots, end: pts[pts.length - 1] };
   });
 
   async function startPull(max: boolean) {
@@ -240,19 +246,26 @@
   </div>
 
   <!-- RR TREND -->
-  {#if chart}
+  {#if chrono.length >= 2}
     <div class="panel">
-      <div class="ph">RR Trend — recent competitive<span class="cnt">{chrono.length} games</span></div>
-      <svg viewBox="0 0 {chart.W} {chart.H}" width="100%" height="150" preserveAspectRatio="none">
-        <defs><linearGradient id="rg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="var(--accent)" stop-opacity=".24"/>
-          <stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
-        <polygon points={chart.area} fill="url(#rg)"/>
-        <polyline points={chart.line} fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-        {#each chart.dots as dt, i}
-          {#if i > 0}<circle cx={dt.x} cy={dt.y} r="2.5" fill={dt.up ? "var(--good)" : "var(--bad)"}/>{/if}
-        {/each}
-      </svg>
+      <div class="ph">RR Trend <span class="cnt">last {chrono.length} games</span></div>
+      <div class="chartwrap" bind:clientWidth={chartW}>
+        {#if chart}
+          <svg viewBox="0 0 {chart.W} {chart.H}" width="100%" height={chart.H} role="img" aria-label="RR trend">
+            <defs><linearGradient id="rg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="var(--accent)" stop-opacity=".16"/>
+              <stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+            <polygon points={chart.area} fill="url(#rg)"/>
+            <polyline points={chart.line} fill="none" stroke="var(--accent)" stroke-width="1.75"
+                      stroke-linejoin="round" stroke-linecap="round"/>
+            {#each chart.dots as dt}
+              <circle cx={dt.x} cy={dt.y} r="1.8" fill={dt.up ? "var(--good)" : "var(--bad)"}/>
+            {/each}
+            <circle cx={chart.end.x} cy={chart.end.y} r="3.4" fill="var(--accent)"
+                    stroke="var(--panel)" stroke-width="1.5"/>
+          </svg>
+        {/if}
+      </div>
     </div>
   {/if}
 
@@ -330,6 +343,8 @@
 
   /* panels */
   .panel { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; }
+  .chartwrap { width: 100%; }
+  .chartwrap svg { display: block; width: 100%; }
   .panel .ph { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
   .panel .ph .cnt { margin-left: auto; color: var(--dim); font-size: 10px; font-weight: 800; letter-spacing: .4px; }
   .deepwrap { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
