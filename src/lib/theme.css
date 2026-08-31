@@ -2,9 +2,9 @@
    depth from one soft shadow (not glow), disciplined color. */
 
 @font-face {
-  font-family: "Archivo";
-  src: url("/fonts/archivo.woff2") format("woff2");
-  font-weight: 400 900;
+  font-family: "Sora";
+  src: url("/fonts/sora.woff2") format("woff2");
+  font-weight: 400 800;
   font-style: normal;
   font-display: swap;
 }
@@ -40,7 +40,7 @@
   --plat: #4fb0c9; --diamond: #b98be0; --ascendant: #35c79a;
   --immortal: #c0415a; --radiant: #fff2a8;
 
-  --disp: "Archivo", "Segoe UI", system-ui, sans-serif;
+  --disp: "Sora", "Segoe UI", system-ui, sans-serif;
   --body: "Segoe UI", -apple-system, system-ui, Roboto, Helvetica, Arial, sans-serif;
   --sh: 0 10px 30px -22px rgba(0,0,0,.8);
 }
