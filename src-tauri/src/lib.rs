@@ -46,6 +46,8 @@ pub fn run() {
             commands::cache_info,
             commands::cache_free,
             commands::cache_clear,
+            commands::match_scoreboard,
+            commands::player_cached_stats,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -108,6 +108,35 @@ export interface AppSettings {
   version: string;
 }
 
+export interface ScoreboardPlayer {
+  puuid: string;
+  name: string;
+  team: string;
+  agent: string;
+  agent_icon: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  acs: number;
+  adr: number;
+  hs: number;
+  won: boolean | null;
+  draw: boolean | null;
+  party_group: number;
+  is_self: boolean;
+}
+export interface Scoreboard {
+  players: ScoreboardPlayer[];
+  not_cached: boolean;
+}
+export interface CachedPlayer {
+  name: string;
+  games: number;
+  stats: PlayerStats | null;
+  top_agent: string;
+  top_agent_icon: string;
+}
+
 export interface CacheInfo {
   cache_bytes: number;
   cache_matches: number;
@@ -189,6 +218,9 @@ export const api = {
 
   setAlwaysOnTop: (enabled: boolean): Promise<void> =>
     invoke("set_always_on_top", { enabled }),
+
+  matchScoreboard: (matchId: string): Promise<Scoreboard> => invoke("match_scoreboard", { matchId }),
+  playerCachedStats: (puuid: string): Promise<CachedPlayer> => invoke("player_cached_stats", { puuid }),
 
   cacheInfo: (): Promise<CacheInfo> => invoke("cache_info"),
   cacheFree: (mb: number): Promise<{ freed_bytes: number; cache_bytes: number; cache_matches: number }> =>

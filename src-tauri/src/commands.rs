@@ -361,6 +361,135 @@ pub async fn lookup(
     Ok(result)
 }
 
+// ── Match scoreboard + cached player drilldown ─────────────────────────────────
+
+/// Full scoreboard for a match: every player's agent, stats, team and party.
+/// Uses the persistent match cache; if the match isn't cached it fetches the
+/// details once (needs VALORANT running). Names fill in best-effort — agents and
+/// stats always render.
+#[tauri::command]
+pub async fn match_scoreboard(
+    tracker: State<'_, AppTracker>,
+    match_id: String,
+) -> Result<serde_json::Value, String> {
+    use crate::riot::parse::{extract_all_match_stats, parse_name_service};
+
+    // 1. Statlines — cached, else fetch details once and cache them.
+    let cached = { tracker.lock().await.match_stats_cache.get_lines(&match_id) };
+    let (statmap, not_cached) = match cached {
+        Some(m) => (m, false),
+        None => {
+            let (creds, limiter) = {
+                let t = tracker.lock().await;
+                (t.creds.clone().ok_or("Launch VALORANT to load this match")?, t.limiter.clone())
+            };
+            let http = remote_client();
+            let mut riot = crate::riot::client::RiotClient::new(http, creds, limiter);
+            match riot.match_details(&match_id).await {
+                Ok(Some(details)) => {
+                    let m = extract_all_match_stats(&details);
+                    let mut t = tracker.lock().await;
+                    t.match_stats_cache.insert(match_id.clone(), m.clone());
+                    t.match_stats_cache.maybe_save();
+                    (m, true)
+                }
+                _ => return Err("Match details unavailable".into()),
+            }
+        }
+    };
+    if statmap.is_empty() { return Err("No scoreboard for this match".into()); }
+
+    // 2. Resolve missing names (best-effort).
+    let missing: Vec<String> = {
+        let t = tracker.lock().await;
+        statmap.keys().filter(|p| !t.name_cache.contains_key(*p)).cloned().collect()
+    };
+    if !missing.is_empty() {
+        let (creds, limiter) = { let t = tracker.lock().await; (t.creds.clone(), t.limiter.clone()) };
+        if let Some(creds) = creds {
+            let http = remote_client();
+            let mut riot = crate::riot::client::RiotClient::new(http, creds, limiter);
+            if let Ok(raw) = riot.name_service(&missing).await {
+                let mut t = tracker.lock().await;
+                for (puuid, name) in parse_name_service(&raw) { t.name_cache.insert(puuid, name); }
+            }
+        }
+    }
+
+    // 3. Party groups within this match.
+    let mut by_party: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for (puuid, line) in &statmap {
+        let pid = line.get("party").and_then(|v| v.as_str()).unwrap_or("");
+        if !pid.is_empty() { by_party.entry(pid.to_string()).or_default().push(puuid.clone()); }
+    }
+    let mut groups: Vec<Vec<String>> = by_party.into_values().filter(|g| g.len() >= 2).collect();
+    groups.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.iter().min().cmp(&b.iter().min())));
+    let mut party_group: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
+    for (i, g) in groups.into_iter().enumerate() {
+        for p in g { party_group.entry(p).or_insert(i as i32 + 1); }
+    }
+
+    // 4. Build rows.
+    let t = tracker.lock().await;
+    let self_puuid = t.creds.as_ref().map(|c| c.puuid.clone()).unwrap_or_default();
+    let players: Vec<serde_json::Value> = statmap.iter().map(|(puuid, line)| {
+        let f = |k: &str| line.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let rounds = f("rounds");
+        let shots = f("headshots") + f("bodyshots") + f("legshots");
+        let acs = if rounds > 0.0 { (f("score") / rounds).round() as i64 } else { 0 };
+        let adr = if rounds > 0.0 { (f("damage") / rounds).round() as i64 } else { 0 };
+        let hs = if shots > 0.0 { (f("headshots") / shots * 100.0).round() as i64 } else { 0 };
+        let agent_id = line.get("agent").and_then(|v| v.as_str()).unwrap_or("");
+        let (agent_name, agent_icon) = t.content.as_ref()
+            .map(|c| { let a = c.agent(agent_id); (a.name, a.icon) }).unwrap_or_default();
+        serde_json::json!({
+            "puuid": puuid,
+            "name": t.name_cache.get(puuid).cloned().unwrap_or_default(),
+            "team": line.get("team").and_then(|v| v.as_str()).unwrap_or(""),
+            "agent": agent_name,
+            "agent_icon": agent_icon,
+            "kills": line.get("kills"), "deaths": line.get("deaths"), "assists": line.get("assists"),
+            "acs": acs, "adr": adr, "hs": hs, "won": line.get("won"), "draw": line.get("draw"),
+            "party_group": party_group.get(puuid).copied().unwrap_or(0),
+            "is_self": *puuid == self_puuid,
+        })
+    }).collect();
+
+    Ok(serde_json::json!({ "players": players, "not_cached": not_cached }))
+}
+
+/// A player's aggregate stats built only from locally cached matches (no API call).
+#[tauri::command]
+pub async fn player_cached_stats(
+    tracker: State<'_, AppTracker>,
+    puuid: String,
+) -> Result<serde_json::Value, String> {
+    use crate::riot::parse::aggregate_stats;
+    let t = tracker.lock().await;
+    let mut lines: Vec<Option<serde_json::Value>> = vec![];
+    let mut agent_ct: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for statmap in t.match_stats_cache.values_lines() {
+        if let Some(line) = statmap.get(&puuid) {
+            lines.push(Some(line.clone()));
+            if let Some(a) = line.get("agent").and_then(|v| v.as_str()) {
+                if !a.is_empty() { *agent_ct.entry(a.to_string()).or_insert(0) += 1; }
+            }
+        }
+    }
+    if lines.is_empty() { return Err("No cached games for this player".into()); }
+    let agg = aggregate_stats(&lines);
+    let (top_agent, top_agent_icon) = agent_ct.into_iter().max_by_key(|(_, c)| *c)
+        .and_then(|(id, _)| t.content.as_ref().map(|c| { let a = c.agent(&id); (a.name, a.icon) }))
+        .unwrap_or_default();
+    Ok(serde_json::json!({
+        "name": t.name_cache.get(&puuid).cloned().unwrap_or_default(),
+        "games": lines.len(),
+        "stats": agg,
+        "top_agent": top_agent,
+        "top_agent_icon": top_agent_icon,
+    }))
+}
+
 // ── Settings ──────────────────────────────────────────────────────────────────
 
 #[tauri::command]

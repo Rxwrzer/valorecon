@@ -1,6 +1,9 @@
 <svelte:options runes={true} />
 <script lang="ts">
   import { api, type LookupResult } from "$lib/api";
+  import MatchModal from "$lib/components/MatchModal.svelte";
+
+  let openMatchId = $state<string | null>(null);
 
   let { initialQuery = "", nonce = 0 } = $props<{ initialQuery?: string; nonce?: number }>();
 
@@ -240,7 +243,10 @@
         {@const draw = g.my_rounds > 0 && g.my_rounds === g.enemy_rounds}
         {@const won = !draw && g.my_rounds > g.enemy_rounds}
         {@const macs = g.rounds > 0 ? Math.round(g.score / g.rounds) : null}
-        <div class="m {draw ? 'draw' : won ? 'win' : 'loss'}">
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="m {draw ? 'draw' : won ? 'win' : 'loss'} clickable"
+             onclick={() => g.match_id && (openMatchId = g.match_id)} title="View scoreboard">
           <span class="stripe"></span>
           <span class="face" style="background:{agentColor(g.agent)}">
             {monogram(g.agent)}
@@ -266,7 +272,12 @@
   {/if}
 {/if}
 
+{#if openMatchId}
+  <MatchModal matchId={openMatchId} onClose={() => (openMatchId = null)} />
+{/if}
+
 <style>
+  .m.clickable { cursor: pointer; }
   .mhead { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
   .mhead h2 { font-family: var(--disp); font-size: 13px; margin: 0; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
   .searchbar { display: flex; gap: 9px; margin-bottom: 16px; max-width: 440px; }

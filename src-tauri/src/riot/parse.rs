@@ -296,6 +296,7 @@ pub fn extract_all_match_stats(data: &Value) -> serde_json::Map<String, Value> {
             "score": score, "damage": damage, "rounds": total_match_rounds,
             "headshots": hs, "bodyshots": bs, "legshots": ls,
             "won": won, "draw": is_draw, "party": party_id, "agent": agent,
+            "team": team_id,
         }));
     }
     out

@@ -1,6 +1,9 @@
 <svelte:options runes={true} />
 <script lang="ts">
   import { api, type Profile, type ProfileDeep, type PlayerStats, type RRHistoryPoint } from "$lib/api";
+  import MatchModal from "$lib/components/MatchModal.svelte";
+
+  let openMatchId = $state<string | null>(null);
 
   let loading = $state(true);
   let profile = $state<Profile | null>(null);
@@ -280,7 +283,9 @@
         {@const up = h.rr_change >= 0}
         {@const outcome = h.result || (up ? "win" : "loss")}
         {@const label = outcome === "win" ? "Won" : outcome === "draw" ? "Draw" : "Lost"}
-        <div class="m {outcome}">
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="m {outcome} clickable" onclick={() => (openMatchId = h.match_id)} title="View scoreboard">
           <span class="stripe"></span>
           <span class="face" style="background:{agentColor(h.agent)}">
             {monogram(h.agent)}
@@ -302,7 +307,12 @@
   {/if}
 {/if}
 
+{#if openMatchId}
+  <MatchModal matchId={openMatchId} onClose={() => (openMatchId = null)} />
+{/if}
+
 <style>
+  .m.clickable { cursor: pointer; }
   .mhead { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
   .mhead h2 { font-family: var(--disp); font-size: 13px; margin: 0; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
   .spacer { flex: 1; }
