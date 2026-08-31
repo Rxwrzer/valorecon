@@ -130,6 +130,7 @@ export interface PullStatus {
 
 export interface LookupResult {
   account?: { name: string; tag: string; region: string; level: number; card?: string | null };
+  cached?: boolean;
   mmr?: {
     current_tier_name: string;
     current_rr: number;
@@ -180,7 +181,7 @@ export const api = {
   profileDeleteOldest: (n: number): Promise<{ removed: number; games_total: number }> =>
     invoke("profile_delete_oldest", { n }),
 
-  lookup: (riotId: string): Promise<LookupResult> => invoke("lookup", { riotId }),
+  lookup: (riotId: string, force = false): Promise<LookupResult> => invoke("lookup", { riotId, force }),
 
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),
   saveSettings: (data: Partial<AppSettings & { henrik_key?: string }>): Promise<AppSettings> =>

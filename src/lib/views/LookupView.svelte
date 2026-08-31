@@ -19,11 +19,11 @@
     }
   });
 
-  async function doLookup() {
+  async function doLookup(force = false) {
     const id = riotId.trim();
     if (!id) return;
     loading = true; result = null;
-    try { result = await api.lookup(id); } catch { result = { error: "Bridge error." }; }
+    try { result = await api.lookup(id, force); } catch { result = { error: "Bridge error." }; }
     loading = false;
   }
 
@@ -109,7 +109,10 @@
     autocomplete="off"
     onkeydown={(e) => e.key === "Enter" && doLookup()}
   />
-  <button class="primary" onclick={doLookup} disabled={loading}>Search</button>
+  <button class="primary" onclick={() => doLookup()} disabled={loading}>Search</button>
+  {#if result?.cached}
+    <button class="ghost sm" onclick={() => doLookup(true)} disabled={loading} title="Cached — click to refresh from HenrikDev">↻ Cached</button>
+  {/if}
 </div>
 
 {#if !result && !loading}

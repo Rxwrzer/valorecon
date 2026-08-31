@@ -59,7 +59,10 @@ pub struct Tracker {
     // Persistent match_id -> per-puuid statline cache (avoids refetching a match
     // shared by several players in the lobby, and survives restarts).
     pub match_stats_cache: crate::store::cache::MatchCache,
-    name_cache: HashMap<String, String>,
+    pub name_cache: HashMap<String, String>,
+    // Riot-ID (lowercased) -> (fetched_at, lookup result). Serves repeat lookups
+    // instantly and spares HenrikDev calls.
+    pub lookup_cache: HashMap<String, (std::time::Instant, serde_json::Value)>,
 }
 
 impl Tracker {
@@ -83,6 +86,7 @@ impl Tracker {
             stats_cache: HashMap::new(),
             match_stats_cache,
             name_cache: HashMap::new(),
+            lookup_cache: HashMap::new(),
         }
     }
 }

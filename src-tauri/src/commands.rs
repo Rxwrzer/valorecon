@@ -255,11 +255,25 @@ pub async fn profile_delete_oldest(
 pub async fn lookup(
     tracker: State<'_, AppTracker>,
     riot_id: String,
+    force: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let (name, tag) = match riot_id.split_once('#') {
         Some((n, t)) => (n.to_string(), t.to_string()),
         None => return Ok(serde_json::json!({ "error": "Enter a Riot ID like Name#TAG" })),
     };
+
+    // Serve a recent cached lookup (10 min) unless the caller forced a refresh.
+    let cache_key = format!("{}#{}", name, tag).to_lowercase();
+    if !force.unwrap_or(false) {
+        let t = tracker.lock().await;
+        if let Some((at, v)) = t.lookup_cache.get(&cache_key) {
+            if at.elapsed().as_secs() < 600 {
+                let mut v = v.clone();
+                if let Some(o) = v.as_object_mut() { o.insert("cached".into(), true.into()); }
+                return Ok(v);
+            }
+        }
+    }
 
     let (key, region) = {
         let t = tracker.lock().await;
@@ -335,11 +349,16 @@ pub async fn lookup(
         serde_json::Value::Object(row)
     }).collect();
 
-    Ok(serde_json::json!({
+    let result = serde_json::json!({
         "account": account_parsed,
         "mmr": mmr_parsed,
         "matches": matches,
-    }))
+    });
+    // Cache successful lookups (those with an account) for instant repeats.
+    if result.get("account").map(|a| !a.is_null()).unwrap_or(false) {
+        tracker.lock().await.lookup_cache.insert(cache_key, (std::time::Instant::now(), result.clone()));
+    }
+    Ok(result)
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
