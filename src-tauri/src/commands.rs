@@ -28,6 +28,52 @@ pub async fn refresh_now(tracker: State<'_, AppTracker>, app: tauri::AppHandle) 
 
 // ── Profile ─────────────────────────────────────────────────────────────────
 
+/// Build the RR-history rows the Profile view renders: map/tier names from
+/// content, and per-game agent/KDA/HS%/result merged from the store when present.
+fn build_history(
+    content: Option<&crate::riot::content::Content>,
+    store: &ProfileStore,
+    rows: &[crate::riot::parse::CompUpdateRow],
+) -> Vec<serde_json::Value> {
+    rows.iter().map(|r| {
+        let map_name = content.map(|c| c.map(&r.map).name).filter(|n| !n.is_empty())
+            .unwrap_or_else(|| r.map.rsplit('/').next().unwrap_or("").to_string());
+        let tier_name = content.map(|c| c.tier(r.tier).name).unwrap_or_default();
+        let result = match store.record(&r.match_id) {
+            Some(rec) => {
+                if rec.get("draw").and_then(|v| v.as_bool()).unwrap_or(false) { "draw" }
+                else if rec.get("won").and_then(|v| v.as_bool()).unwrap_or(false) { "win" }
+                else { "loss" }
+            }
+            None => "",
+        };
+        let (agent, agent_icon, kills, deaths, assists, hs_pct) = match store.record(&r.match_id) {
+            Some(rec) => {
+                let k = rec.get("kills").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let d = rec.get("deaths").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let a = rec.get("assists").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let hs = rec.get("headshots").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let bs = rec.get("bodyshots").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let ls = rec.get("legshots").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let total = hs + bs + ls;
+                let hs_pct = if total > 0.0 { (hs / total * 100.0).round() as i64 } else { 0 };
+                let agent_id = rec.get("agent").and_then(|v| v.as_str()).unwrap_or("");
+                let ai = content.map(|c| c.agent(agent_id));
+                let agent_name = ai.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+                let agent_icon = ai.map(|a| a.icon).unwrap_or_default();
+                (agent_name, agent_icon, k as i64, d as i64, a as i64, hs_pct)
+            }
+            None => (String::new(), String::new(), -1, -1, -1, -1),
+        };
+        serde_json::json!({
+            "match_id": r.match_id, "map_name": map_name, "tier": r.tier, "tier_name": tier_name,
+            "rr_after": r.rr_after, "rr_change": r.rr_change, "elo": r.elo, "date_ms": r.date_ms,
+            "agent": agent, "agent_icon": agent_icon, "result": result,
+            "kills": kills, "deaths": deaths, "assists": assists, "hs": hs_pct,
+        })
+    }).collect()
+}
+
 #[tauri::command]
 pub async fn refresh_profile(tracker: State<'_, AppTracker>) -> Result<serde_json::Value, String> {
     let (puuid, season, creds, limiter) = {
@@ -51,65 +97,10 @@ pub async fn refresh_profile(tracker: State<'_, AppTracker>) -> Result<serde_jso
     let dir = profile_store_dir();
     let store = ProfileStore::open(&dir, &puuid);
 
-    // Build RR history points, resolving map + tier display names via content,
-    // and merging per-game stats (agent/KDA/HS%) from the store when available.
+    // Build RR history points (map/tier names + per-game stats from the store).
     let history: Vec<serde_json::Value> = {
         let t = tracker.lock().await;
-        let content = t.content.as_ref();
-        history_rows.iter().map(|r| {
-            let map_name = content
-                .map(|c| c.map(&r.map).name)
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| r.map.rsplit('/').next().unwrap_or("").to_string());
-            let tier_name = content.map(|c| c.tier(r.tier).name).unwrap_or_default();
-
-            // Actual match result (win/loss/draw) from the store, when we have it.
-            let result = match store.record(&r.match_id) {
-                Some(rec) => {
-                    if rec.get("draw").and_then(|v| v.as_bool()).unwrap_or(false) { "draw" }
-                    else if rec.get("won").and_then(|v| v.as_bool()).unwrap_or(false) { "win" }
-                    else { "loss" }
-                }
-                None => "",
-            };
-            // Per-game stats from the store (present only for deep-pulled games).
-            let (agent, agent_icon, kills, deaths, assists, hs_pct) = match store.record(&r.match_id) {
-                Some(rec) => {
-                    let k = rec.get("kills").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let d = rec.get("deaths").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let a = rec.get("assists").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let hs = rec.get("headshots").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let bs = rec.get("bodyshots").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let ls = rec.get("legshots").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let total = hs + bs + ls;
-                    let hs_pct = if total > 0.0 { (hs / total * 100.0).round() as i64 } else { 0 };
-                    let agent_id = rec.get("agent").and_then(|v| v.as_str()).unwrap_or("");
-                    let ai = content.map(|c| c.agent(agent_id));
-                    let agent_name = ai.as_ref().map(|a| a.name.clone()).unwrap_or_default();
-                    let agent_icon = ai.map(|a| a.icon).unwrap_or_default();
-                    (agent_name, agent_icon, k as i64, d as i64, a as i64, hs_pct)
-                }
-                None => (String::new(), String::new(), -1, -1, -1, -1),
-            };
-
-            serde_json::json!({
-                "match_id": r.match_id,
-                "map_name": map_name,
-                "tier": r.tier,
-                "tier_name": tier_name,
-                "rr_after": r.rr_after,
-                "rr_change": r.rr_change,
-                "elo": r.elo,
-                "date_ms": r.date_ms,
-                "agent": agent,
-                "agent_icon": agent_icon,
-                "result": result,
-                "kills": kills,
-                "deaths": deaths,
-                "assists": assists,
-                "hs": hs_pct,
-            })
-        }).collect()
+        build_history(t.content.as_ref(), &store, &history_rows)
     };
     let act_stats = store.aggregate(&season);
     let lifetime_stats = store.aggregate("");
@@ -165,6 +156,65 @@ pub async fn refresh_profile(tracker: State<'_, AppTracker>) -> Result<serde_jso
         "history": history,
         "deep": deep,
     }))
+}
+
+/// Auto-fill: fetch match details for the recent competitive games that aren't
+/// in the store yet (the ones showing as "—"), store the self line, cache the
+/// full scoreboard, then return the freshly-filled history. Only fetches the
+/// missing recent games, so it's cheap in practice.
+#[tauri::command]
+pub async fn profile_fill_recent(tracker: State<'_, AppTracker>) -> Result<serde_json::Value, String> {
+    use crate::riot::parse::extract_all_match_stats;
+    let (puuid, season, creds, limiter) = {
+        let t = tracker.lock().await;
+        let creds = t.creds.clone().ok_or("Not connected — launch VALORANT first")?;
+        let season = t.content.as_ref().map(|c| c.current_season.clone()).unwrap_or_default();
+        (creds.puuid.clone(), season, creds, t.limiter.clone())
+    };
+    let http = remote_client();
+    let mut riot = crate::riot::client::RiotClient::new(http, creds, limiter);
+    let updates = riot.competitive_updates(&puuid, 20, 0).await.map_err(|e| e.to_string())?;
+    let rows = parse_competitive_updates(&updates);
+
+    let dir = profile_store_dir();
+    let mut store = ProfileStore::open(&dir, &puuid);
+    let known = store.known_ids();
+    let skipped = store.skipped_ids();
+    let mut filled = 0i32;
+
+    for r in &rows {
+        if known.contains(&r.match_id) || skipped.contains(&r.match_id) { continue; }
+        match riot.match_details(&r.match_id).await {
+            Ok(Some(details)) => {
+                let all = extract_all_match_stats(&details);
+                if let Some(own) = all.get(&puuid).cloned() {
+                    let mut val = own;
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("match_id".into(), r.match_id.clone().into());
+                        obj.insert("start_ms".into(), r.date_ms.into());
+                        obj.insert("season".into(), season.clone().into());
+                    }
+                    store.add(&r.match_id, val);
+                    filled += 1;
+                } else {
+                    store.mark_skipped(&r.match_id);
+                }
+                // Cache the full scoreboard too — powers the match-detail modal.
+                let mut t = tracker.lock().await;
+                t.match_stats_cache.insert(r.match_id.clone(), all);
+            }
+            Ok(None) => { store.mark_skipped(&r.match_id); }
+            Err(_) => {}
+        }
+    }
+    if filled > 0 { store.set_scanned(store.count().max(store.scanned())); store.save(); }
+    tracker.lock().await.match_stats_cache.maybe_save();
+
+    let history = {
+        let t = tracker.lock().await;
+        build_history(t.content.as_ref(), &store, &rows)
+    };
+    Ok(serde_json::json!({ "history": history, "filled": filled }))
 }
 
 // ── Profile deep pull ────────────────────────────────────────────────────────

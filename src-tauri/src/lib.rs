@@ -34,6 +34,7 @@ pub fn run() {
             commands::get_state,
             commands::refresh_now,
             commands::refresh_profile,
+            commands::profile_fill_recent,
             commands::profile_pull_start,
             commands::profile_pull_status,
             commands::profile_pull_cancel,

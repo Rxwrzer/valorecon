@@ -17,6 +17,7 @@
   let pullCountInput = $state(50);
   let pullSource = $state<"riot" | "henrik">("riot");
   let hasKey = $state(false);
+  let filling = $state(false);
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   async function load() {
@@ -32,8 +33,20 @@
       else { profile = p as Profile; }
     } catch (e) { error = String(e); }
     loading = false;
+    fillRecent();
   }
   load();
+
+  // Auto-fill recent history rows that have no stats yet (showing "—").
+  async function fillRecent() {
+    if (filling || !profile?.history?.some((h) => h.kills < 0)) return;
+    filling = true;
+    try {
+      const r = await api.profileFillRecent();
+      if (r.filled > 0 && profile) profile = { ...profile, history: r.history };
+    } catch {}
+    filling = false;
+  }
 
   function agentColor(name: string): string {
     const AGENT_COLORS: Record<string, string> = {
@@ -273,7 +286,7 @@
   {/if}
 
   <!-- RECENT GAMES -->
-  <div class="listhead"><h3>Recent Competitive</h3><span class="rule"></span></div>
+  <div class="listhead"><h3>Recent Competitive</h3>{#if filling}<span class="filling">filling…</span>{/if}<span class="rule"></span></div>
   {#if !profile.history.length}
     <div class="dempty">No competitive games found this act.</div>
   {:else}
@@ -384,6 +397,8 @@
   /* match list */
   .listhead { display: flex; align-items: center; gap: 12px; margin: 20px 0 10px; }
   .listhead h3 { font-family: var(--disp); font-size: 12px; margin: 0; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
+  .listhead .filling { font-size: 11px; color: var(--dim); font-weight: 600; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: .4; } 50% { opacity: 1; } }
   .listhead .rule { flex: 1; height: 1px; background: var(--border); }
   .matches { display: flex; flex-direction: column; gap: 6px; }
   .m { display: grid; grid-template-columns: 3px 42px 1.5fr 92px 1.1fr 66px 60px; gap: 14px; align-items: center;

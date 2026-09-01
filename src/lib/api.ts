@@ -201,6 +201,8 @@ export const api = {
 
   refreshProfile: (): Promise<Profile & { error?: string }> =>
     invoke("refresh_profile"),
+  profileFillRecent: (): Promise<{ history: RRHistoryPoint[]; filled: number }> =>
+    invoke("profile_fill_recent"),
   profilePullStart: (count: number, wantMax: boolean): Promise<{ ok: boolean; error?: string }> =>
     invoke("profile_pull_start", { count, wantMax }),
   profilePullStatus: (): Promise<PullStatus> => invoke("profile_pull_status"),
