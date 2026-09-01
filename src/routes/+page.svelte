@@ -341,7 +341,8 @@ main {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: 20px 22px 26px;
+  /* Centre content at a max width so it doesn't stretch thin on wide windows. */
+  padding: 22px max(22px, calc((100% - 1300px) / 2)) 44px;
   animation: fade .2s ease;
 }
 .view.active { display: block; }
