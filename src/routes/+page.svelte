@@ -163,7 +163,7 @@
   {/if}
 
   <main>
-    <div class="view" class:active={activeTab === "live"}>
+    <div class="view wide" class:active={activeTab === "live"}>
       <LiveView appState={appState} onLookup={gotoLookup} />
     </div>
     <div class="view" class:active={activeTab === "profile"}>
@@ -345,6 +345,8 @@ main {
   padding: 22px max(22px, calc((100% - 1300px) / 2)) 44px;
   animation: fade .2s ease;
 }
+/* Live Match is a dense scoreboard — let it use the full width. */
+.view.wide { padding: 22px 26px 44px; }
 .view.active { display: block; }
 
 @keyframes fade {
