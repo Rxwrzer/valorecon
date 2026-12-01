@@ -93,19 +93,31 @@ impl Tracker {
 
 /// Background loop entry point — runs forever, emitting state-updated events.
 pub async fn run_loop(tracker: Arc<Mutex<Tracker>>, app: tauri::AppHandle) {
-    // Load content on startup (non-blocking relative to first paint)
+    // Content (ranks, agents, maps, the active Act) is loaded on startup and
+    // then kept fresh: retried soon after a failure or a cache-only start, and
+    // refreshed every few hours so a long session crosses an Act boundary
+    // correctly instead of filtering on the old Act until restart.
+    const CONTENT_RETRY: Duration = Duration::from_secs(60);
+    const CONTENT_REFRESH: Duration = Duration::from_secs(6 * 3600);
     let http = make_remote_client();
-    match load_content(&http).await {
-        Ok(content) => {
-            let mut t = tracker.lock().await;
-            t.content = Some(content);
-        }
-        Err(e) => {
-            tracing::warn!("Content load failed: {e}");
-        }
-    }
+    let mut next_content_load = std::time::Instant::now();
 
     loop {
+        if std::time::Instant::now() >= next_content_load {
+            match load_content(&http).await {
+                Ok((content, fresh)) => {
+                    let mut t = tracker.lock().await;
+                    t.content = Some(content);
+                    next_content_load = std::time::Instant::now()
+                        + if fresh { CONTENT_REFRESH } else { CONTENT_RETRY };
+                }
+                Err(e) => {
+                    tracing::warn!("Content load failed: {e}");
+                    next_content_load = std::time::Instant::now() + CONTENT_RETRY;
+                }
+            }
+        }
+
         let interval = {
             let t = tracker.lock().await;
             Duration::from_secs(t.settings.poll_seconds.max(3))
@@ -451,10 +463,15 @@ async fn resolve_stats(
             apply_stats(&tracker, app, &self_puuid, stats).await;
             true
         } else {
-            let season = { tracker.lock().await.content.as_ref().map(|c| c.current_season.clone()).unwrap_or_default() };
+            let (season, window) = {
+                let t = tracker.lock().await;
+                let s = t.content.as_ref().map(|c| c.current_season.clone()).unwrap_or_default();
+                let w = t.content.as_ref().and_then(|c| c.act_window(&s));
+                (s, w)
+            };
             let store = ProfileStore::open(&profile_store_dir(), &self_puuid);
-            let agg = store.aggregate(&season);
-            let stats = if agg.games > 0 { agg.agg } else { store.aggregate("").agg };
+            let agg = store.aggregate(&season, window);
+            let stats = if agg.games > 0 { agg.agg } else { store.aggregate("", None).agg };
             if let Some(s) = stats {
                 if s.games > 0 {
                     tracker.lock().await.stats_cache.insert(self_puuid.clone(), (std::time::Instant::now(), Some(s.clone())));
@@ -639,57 +656,89 @@ async fn fetch_player_stats(
 /// recent game — those players queued together. Assigns sequential group numbers
 /// and sets party_group / party_confirmed in-place on the player list.
 fn detect_parties_in_place(
-    players: &mut Vec<MatchPlayer>,
+    players: &mut [MatchPlayer],
     match_cache: &crate::store::cache::MatchCache,
 ) {
-    let puuids: Vec<&str> = players.iter().map(|p| p.puuid.as_str()).collect();
-
-    // party_uuid -> set of lobby puuids that appeared together under that party id.
-    let mut confirmed: HashMap<String, Vec<String>> = HashMap::new();
-    for statmap in match_cache.values_lines() {
-        let mut by_party: HashMap<&str, Vec<String>> = HashMap::new();
-        for &puuid in &puuids {
-            if let Some(line) = statmap.get(puuid) {
-                let pid = line.get("party").and_then(|v| v.as_str()).unwrap_or("");
-                if !pid.is_empty() {
-                    by_party.entry(pid).or_default().push(puuid.to_string());
-                }
-            }
-        }
-        for (pid, group) in by_party {
-            if group.len() >= 2 {
-                let entry = confirmed.entry(pid.to_string()).or_default();
-                for p in &group {
-                    if !entry.contains(p) { entry.push(p.clone()); }
-                }
-            }
-        }
-    }
-    if confirmed.is_empty() { return; }
-
-    // Assign sequential group numbers, largest groups first; break ties by
-    // smallest puuid so ordering is deterministic across polls.
-    let mut groups: Vec<Vec<String>> = confirmed.into_values().collect();
-    groups.sort_by(|a, b| {
-        b.len().cmp(&a.len()).then_with(|| {
-            let a_min = a.iter().min().map(|s| s.as_str()).unwrap_or("");
-            let b_min = b.iter().min().map(|s| s.as_str()).unwrap_or("");
-            a_min.cmp(b_min)
-        })
-    });
-    let mut puuid_to_group: HashMap<String, i32> = HashMap::new();
-    for (i, group) in groups.into_iter().enumerate() {
-        for puuid in group {
-            puuid_to_group.entry(puuid).or_insert((i as i32) + 1);
-        }
-    }
-
-    for p in players.iter_mut() {
-        if let Some(&g) = puuid_to_group.get(&p.puuid) {
+    let lobby: Vec<(&str, &str)> = players
+        .iter()
+        .map(|p| (p.puuid.as_str(), p.team.as_str()))
+        .collect();
+    let groups = party_groups(&lobby, match_cache.values_lines());
+    for (p, g) in players.iter_mut().zip(groups) {
+        if g > 0 {
             p.party_group = g;
             p.party_confirmed = true;
         }
     }
+}
+
+/// Group numbers (1, 2, …; 0 = solo) for the lobby, one per `(puuid, team)`.
+///
+/// Two players are linked when a cached match lists them under the same party
+/// id **and** they are on the same team now: a pair that queued together in an
+/// old game but sits on opposite sides today is not a premade. Links are
+/// transitive (A with B once, B with C another time → one group A, B, C), so a
+/// friend group that queues in changing pairs is still shown as one. Numbers
+/// are dense — largest group first, ties by smallest puuid — so the colours
+/// stay stable across polls.
+fn party_groups<'a>(
+    lobby: &[(&str, &str)],
+    statmaps: impl Iterator<Item = &'a serde_json::Map<String, serde_json::Value>>,
+) -> Vec<i32> {
+    let n = lobby.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+
+    for statmap in statmaps {
+        // party id -> lobby indices seen under it in this match
+        let mut by_party: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, (puuid, _)) in lobby.iter().enumerate() {
+            if let Some(pid) = statmap
+                .get(*puuid)
+                .and_then(|line| line.get("party"))
+                .and_then(|v| v.as_str())
+            {
+                if !pid.is_empty() {
+                    by_party.entry(pid).or_default().push(i);
+                }
+            }
+        }
+        for members in by_party.values() {
+            for (k, &a) in members.iter().enumerate() {
+                for &b in &members[k + 1..] {
+                    if lobby[a].1 == lobby[b].1 {
+                        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+                        if ra != rb {
+                            parent[ra] = rb;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut components: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        components.entry(r).or_default().push(i);
+    }
+    let mut groups: Vec<Vec<usize>> = components.into_values().filter(|g| g.len() >= 2).collect();
+    let min_puuid = |g: &Vec<usize>| g.iter().map(|&i| lobby[i].0).min().unwrap_or("");
+    groups.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| min_puuid(a).cmp(min_puuid(b))));
+
+    let mut out = vec![0; n];
+    for (num, group) in groups.iter().enumerate() {
+        for &i in group {
+            out[i] = num as i32 + 1;
+        }
+    }
+    out
 }
 
 /// Re-run party detection on the live state using freshly cached match data and
@@ -812,4 +861,66 @@ fn make_local_client() -> reqwest::Client {
         .timeout(Duration::from_secs(5))
         .build()
         .expect("Failed to build local HTTP client")
+}
+
+#[cfg(test)]
+mod party_tests {
+    use super::party_groups;
+    use serde_json::{json, Map, Value};
+
+    /// One cached match: puuid -> party id.
+    fn game(parties: &[(&str, &str)]) -> Map<String, Value> {
+        parties
+            .iter()
+            .map(|(p, party)| (p.to_string(), json!({ "party": party })))
+            .collect()
+    }
+
+    #[test]
+    fn players_who_queued_together_on_the_same_team_are_grouped() {
+        let lobby = [("a", "Blue"), ("b", "Blue"), ("c", "Red")];
+        let games = [game(&[("a", "p1"), ("b", "p1"), ("c", "p9")])];
+        assert_eq!(party_groups(&lobby, games.iter()), vec![1, 1, 0]);
+    }
+
+    #[test]
+    fn an_old_party_split_across_teams_today_is_not_a_premade() {
+        // a and c were in a party once, but now they play against each other.
+        let lobby = [("a", "Blue"), ("c", "Red")];
+        let games = [game(&[("a", "p1"), ("c", "p1")])];
+        assert_eq!(party_groups(&lobby, games.iter()), vec![0, 0]);
+    }
+
+    #[test]
+    fn changing_pairs_of_one_friend_group_become_one_group() {
+        // a+b in one game, b+c in another: one group, not a group plus a solo.
+        let lobby = [("a", "Blue"), ("b", "Blue"), ("c", "Blue"), ("d", "Blue")];
+        let games = [
+            game(&[("a", "p1"), ("b", "p1")]),
+            game(&[("b", "p2"), ("c", "p2")]),
+        ];
+        assert_eq!(party_groups(&lobby, games.iter()), vec![1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn group_numbers_are_dense_and_largest_first() {
+        let lobby = [
+            ("a", "Blue"), ("b", "Blue"),
+            ("x", "Red"), ("y", "Red"), ("z", "Red"),
+        ];
+        let games = [
+            game(&[("a", "p1"), ("b", "p1")]),
+            game(&[("x", "p2"), ("y", "p2"), ("z", "p2")]),
+            // A second sighting of the same pair must not leave a gap.
+            game(&[("a", "p3"), ("b", "p3")]),
+        ];
+        assert_eq!(party_groups(&lobby, games.iter()), vec![2, 2, 1, 1, 1]);
+    }
+
+    #[test]
+    fn no_shared_party_means_no_groups() {
+        let lobby = [("a", "Blue"), ("b", "Blue")];
+        let games = [game(&[("a", "p1"), ("b", "p2")]), game(&[("a", "")])];
+        assert_eq!(party_groups(&lobby, games.iter()), vec![0, 0]);
+    }
 }

@@ -71,6 +71,8 @@ pub struct CompUpdateRow {
     pub elo: i32,
     pub map: String,
     pub date_ms: u64,
+    /// The Act the game was played in (lowercase UUID, as valorant-api uses).
+    pub season_id: String,
 }
 
 pub fn parse_competitive_updates(payload: &Value) -> Vec<CompUpdateRow> {
@@ -90,7 +92,8 @@ pub fn parse_competitive_updates(payload: &Value) -> Vec<CompUpdateRow> {
         let elo = tier * 100 + rr_after;
         let map = m.get("MapID").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let date_ms = m.get("MatchStartTime").and_then(|v| v.as_u64()).unwrap_or(0);
-        Some(CompUpdateRow { match_id, tier, rr_after, rr_change, elo, map, date_ms })
+        let season_id = m.get("SeasonID").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        Some(CompUpdateRow { match_id, tier, rr_after, rr_change, elo, map, date_ms, season_id })
     }).collect()
 }
 
@@ -197,6 +200,12 @@ pub fn extract_all_match_stats(data: &Value) -> serde_json::Map<String, Value> {
         None => return out,
     };
     let teams = data.get("teams").and_then(|t| t.as_array());
+    // Draw = no team flagged won and both teams have equal (non-zero) rounds.
+    let is_draw = teams.map(|t| {
+        let no_winner = !t.iter().any(|tm| tm.get("won").and_then(|v| v.as_bool()).unwrap_or(false));
+        let r: Vec<i64> = t.iter().map(|tm| tm.get("roundsWon").and_then(|v| v.as_i64()).unwrap_or(0)).collect();
+        no_winner && r.len() == 2 && r[0] == r[1] && r[0] > 0
+    }).unwrap_or(false);
     let winning_team = teams.and_then(|t| {
         // Primary: explicit won=true flag
         let by_flag = t.iter().find_map(|team| {
@@ -205,17 +214,18 @@ pub fn extract_all_match_stats(data: &Value) -> serde_json::Map<String, Value> {
             } else { None }
         });
         if by_flag.is_some() { return by_flag; }
-        // Fallback: team with most roundsWon
-        t.iter()
-            .max_by_key(|team| team.get("roundsWon").and_then(|v| v.as_i64()).unwrap_or(0))
-            .and_then(|team| team.get("teamId").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        // Fallback: the team with strictly the most roundsWon. A tie (a draw,
+        // or both counts missing) has no winner; `max_by_key` would otherwise
+        // pick one of the tied teams and count the draw as its win.
+        let rounds = |team: &Value| team.get("roundsWon").and_then(|v| v.as_i64()).unwrap_or(0);
+        let best = t.iter().map(rounds).max()?;
+        let mut leaders = t.iter().filter(|team| rounds(team) == best);
+        let leader = leaders.next()?;
+        if leaders.next().is_some() || best == 0 {
+            return None;
+        }
+        leader.get("teamId").and_then(|v| v.as_str()).map(|s| s.to_string())
     }).unwrap_or_default();
-    // Draw = no team flagged won and both teams have equal (non-zero) rounds.
-    let is_draw = teams.map(|t| {
-        let no_winner = !t.iter().any(|tm| tm.get("won").and_then(|v| v.as_bool()).unwrap_or(false));
-        let r: Vec<i64> = t.iter().map(|tm| tm.get("roundsWon").and_then(|v| v.as_i64()).unwrap_or(0)).collect();
-        no_winner && r.len() == 2 && r[0] == r[1] && r[0] > 0
-    }).unwrap_or(false);
 
     // ACS source: roundResults[i].playerStats[j].score summed across all rounds.
     // This is the per-round combat score (~50-500 per round) and is the correct
@@ -313,7 +323,13 @@ pub fn aggregate_stats(rows: &[Option<serde_json::Value>]) -> Option<PlayerStats
     let hs: f64 = valid.iter().map(|r| r["headshots"].as_f64().unwrap_or(0.0)).sum();
     let bs: f64 = valid.iter().map(|r| r["bodyshots"].as_f64().unwrap_or(0.0)).sum();
     let ls: f64 = valid.iter().map(|r| r["legshots"].as_f64().unwrap_or(0.0)).sum();
-    let wins: f64 = valid.iter().map(|r| if r["won"].as_bool().unwrap_or(false) { 1.0 } else { 0.0 }).sum();
+    // A draw is never a win. Games stored before the draw fix can carry both
+    // won=true and draw=true; counting only won && !draw heals them in place.
+    let wins: f64 = valid.iter().map(|r| {
+        let won = r["won"].as_bool().unwrap_or(false);
+        let draw = r["draw"].as_bool().unwrap_or(false);
+        if won && !draw { 1.0 } else { 0.0 }
+    }).sum();
 
     // ACS/ADR are per-round rates, so they may ONLY sum score/damage over games
     // whose round count is known. A game stored with rounds==0 (unreliable source)
@@ -436,13 +452,16 @@ mod tests {
                 "RankedRatingAfterUpdate": 40,
                 "RankedRatingBeforeUpdate": 15,
                 "MapID": "/Game/Maps/Ascent",
-                "MatchStartTime": 1700000000000u64
+                "MatchStartTime": 1700000000000u64,
+                "SeasonID": "4F0864E2-40AF-28A4-DE2C-0E9E64E75F23"
             }]
         });
         let rows = parse_competitive_updates(&payload);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].match_id, "abc123");
         assert_eq!(rows[0].rr_change, 25);
+        // The game's own act, lowercased to match valorant-api's UUIDs.
+        assert_eq!(rows[0].season_id, "4f0864e2-40af-28a4-de2c-0e9e64e75f23");
     }
 
     #[test]
@@ -492,5 +511,116 @@ mod tests {
         assert_eq!(s.adr, Some(140)); // 2800/20
         // KDA / winrate still use both games.
         assert_eq!(s.winrate, Some(50));
+    }
+}
+
+#[cfg(test)]
+mod match_stats_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// A match-details payload: player "a" on Blue, "b" on Red, `rounds`
+    /// rounds where each player scores 200 and deals one 100-damage hit
+    /// (a: 1 headshot, b: 1 bodyshot).
+    fn details(rounds: usize, teams: Value) -> Value {
+        let round = json!({ "playerStats": [
+            { "subject": "a", "score": 200,
+              "damage": [{ "damage": 100, "headshots": 1, "bodyshots": 0, "legshots": 0 }] },
+            { "subject": "b", "score": 200,
+              "damage": [{ "damage": 100, "headshots": 0, "bodyshots": 1, "legshots": 0 }] },
+        ]});
+        json!({
+            "players": [
+                { "subject": "a", "teamId": "Blue", "partyId": "p-a", "characterId": "agent-a",
+                  "stats": { "kills": 20, "deaths": 10, "assists": 5, "score": 9999 } },
+                { "subject": "b", "teamId": "Red", "partyId": "p-b", "characterId": "agent-b",
+                  "stats": { "kills": 10, "deaths": 20, "assists": 2, "score": 9999 } },
+            ],
+            "teams": teams,
+            "roundResults": vec![round; rounds],
+        })
+    }
+
+    fn flagged_blue_win() -> Value {
+        json!([{ "teamId": "Blue", "won": true, "roundsWon": 13 },
+               { "teamId": "Red", "won": false, "roundsWon": 7 }])
+    }
+
+    #[test]
+    fn combat_score_damage_and_shots_come_from_round_results() {
+        let m = extract_all_match_stats(&details(20, flagged_blue_win()));
+        let a = &m["a"];
+        // Per-round combat score summed, not players[].stats.score.
+        assert_eq!(a["score"], 4000.0);
+        assert_eq!(a["damage"], 2000.0);
+        assert_eq!(a["headshots"], 20);
+        // Rounds are the match's rounds, so ACS = 4000 / 20 = 200.
+        assert_eq!(a["rounds"], 20.0);
+        // What the scoreboard and party detection read.
+        assert_eq!(a["team"], "Blue");
+        assert_eq!(a["party"], "p-a");
+        assert_eq!(a["agent"], "agent-a");
+        assert_eq!(a["won"], true);
+        assert_eq!(m["b"]["won"], false);
+    }
+
+    #[test]
+    fn a_truncated_payload_stores_no_round_count() {
+        // Fewer than five rounds is not a real competitive game; storing the
+        // count would inflate ACS later (the old profile bug).
+        let m = extract_all_match_stats(&details(3, flagged_blue_win()));
+        assert_eq!(m["a"]["rounds"], 0.0);
+    }
+
+    #[test]
+    fn without_a_flag_the_team_with_more_rounds_wins() {
+        let teams = json!([{ "teamId": "Blue", "roundsWon": 13 },
+                           { "teamId": "Red", "roundsWon": 9 }]);
+        let m = extract_all_match_stats(&details(22, teams));
+        assert_eq!(m["a"]["won"], true);
+        assert_eq!(m["b"]["won"], false);
+        assert_eq!(m["a"]["draw"], false);
+    }
+
+    #[test]
+    fn a_draw_is_nobodys_win() {
+        // Equal rounds and no flag: both sides drew. Previously the fallback
+        // still picked one tied team as the winner, so the draw was stored as
+        // won=true AND draw=true and counted as a win in the win rate.
+        let teams = json!([{ "teamId": "Blue", "roundsWon": 12 },
+                           { "teamId": "Red", "roundsWon": 12 }]);
+        let m = extract_all_match_stats(&details(24, teams));
+        for p in ["a", "b"] {
+            assert_eq!(m[p]["draw"], true, "{p}");
+            assert_eq!(m[p]["won"], false, "{p} was credited with a win");
+        }
+    }
+
+    #[test]
+    fn a_stored_draw_marked_as_won_does_not_count_as_a_win() {
+        // The shape older stores hold for a draw.
+        let rows = vec![
+            Some(json!({ "kills": 10, "deaths": 10, "won": true, "draw": true, "rounds": 24, "score": 4800 })),
+            Some(json!({ "kills": 10, "deaths": 10, "won": true, "draw": false, "rounds": 24, "score": 4800 })),
+        ];
+        assert_eq!(aggregate_stats(&rows).unwrap().winrate, Some(50));
+    }
+
+    #[test]
+    fn missing_round_counts_crown_no_winner() {
+        let teams = json!([{ "teamId": "Blue" }, { "teamId": "Red" }]);
+        let m = extract_all_match_stats(&details(20, teams));
+        assert_eq!(m["a"]["won"], false);
+        assert_eq!(m["b"]["won"], false);
+    }
+
+    #[test]
+    fn round_damage_is_the_fallback_when_round_results_have_none() {
+        let mut d = details(0, flagged_blue_win());
+        d["players"][0]["roundDamage"] = json!([{ "damage": 150 }, { "damage": 50 }]);
+        let m = extract_all_match_stats(&d);
+        assert_eq!(m["a"]["damage"], 200.0);
+        // And the combat score falls back to stats.score.
+        assert_eq!(m["a"]["score"], 9999.0);
     }
 }

@@ -26,20 +26,29 @@ pub struct ProfileStore {
 impl ProfileStore {
     pub fn open(dir: &Path, puuid: &str) -> Self {
         let path = dir.join(format!("{puuid}.json"));
-        let data = if let Ok(text) = std::fs::read_to_string(&path) {
-            serde_json::from_str(&text).unwrap_or_default()
-        } else {
-            StoreData::default()
+        let data = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(d) => d,
+                Err(e) => {
+                    // An unreadable store must not be silently replaced by an
+                    // empty one: the next save would erase the whole history,
+                    // much of which Riot no longer serves. Set it aside first.
+                    let backup = path.with_extension(format!("corrupt-{}.json", unix_secs()));
+                    tracing::warn!("profile store unreadable ({e}); kept as {}", backup.display());
+                    let _ = std::fs::rename(&path, &backup);
+                    StoreData::default()
+                }
+            },
+            Err(_) => StoreData::default(),
         };
         Self { puuid: puuid.to_string(), path, data }
     }
 
+    /// Writes to a temporary file and renames it over the store, so a crash
+    /// or kill mid-write leaves the previous version intact.
     pub fn save(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         if let Ok(text) = serde_json::to_string(&self.data) {
-            let _ = std::fs::write(&self.path, text);
+            let _ = crate::fsutil::write_atomic(&self.path, text.as_bytes());
         }
     }
 
@@ -71,12 +80,9 @@ impl ProfileStore {
     pub fn set_scanned(&mut self, n: i32) { self.data.scanned = n; }
 
     pub fn delete_oldest(&mut self, n: usize) -> i32 {
-        // Sort by start_ms and remove the oldest n
+        // Sort by start time and remove the oldest n
         let mut entries: Vec<(u64, String)> = self.data.matches.iter()
-            .map(|(id, v)| {
-                let ms = v.get("start_ms").and_then(|v| v.as_u64()).unwrap_or(0);
-                (ms, id.clone())
-            })
+            .map(|(id, v)| (start_ms_of(v), id.clone()))
             .collect();
         entries.sort_by_key(|(ms, _)| *ms);
         let to_delete: Vec<String> = entries.into_iter().take(n).map(|(_, id)| id).collect();
@@ -87,25 +93,28 @@ impl ProfileStore {
 
     pub fn oldest_ms(&self) -> u64 {
         self.data.matches.values()
-            .filter_map(|v| v.get("start_ms").and_then(|v| v.as_u64()))
+            .map(start_ms_of)
+            .filter(|&ms| ms > 0)
             .min()
             .unwrap_or(0)
     }
 
     pub fn newest_ms(&self) -> u64 {
         self.data.matches.values()
-            .filter_map(|v| v.get("start_ms").and_then(|v| v.as_u64()))
+            .map(start_ms_of)
             .max()
             .unwrap_or(0)
     }
 
     /// Aggregate stats over all stored games (season="" = lifetime).
-    pub fn aggregate(&self, season: &str) -> AggResult {
+    ///
+    /// With the Act's time window, a game belongs to the Act it was *played*
+    /// in, judged by its start time. Older Riot pulls tagged every game with
+    /// the Act current at pull time, so the stored tag is only trusted when the
+    /// start time or the window is unknown.
+    pub fn aggregate(&self, season: &str, window: Option<(u64, u64)>) -> AggResult {
         let rows: Vec<&Value> = self.data.matches.values()
-            .filter(|v| {
-                if season.is_empty() { return true; }
-                v.get("season").and_then(|s| s.as_str()).unwrap_or("") == season
-            })
+            .filter(|v| in_act(v, season, window))
             .collect();
 
         let n = rows.len();
@@ -134,4 +143,125 @@ pub fn profile_store_dir() -> PathBuf {
     let base = std::env::var("APPDATA").map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
     base.join("ValoRecon").join("profile")
+}
+
+/// When a stored game started, in epoch ms. Games pulled from HenrikDev
+/// before the fix carry `start_ms: 0` and only an ISO `started_at`; reading
+/// that instead heals them without a re-pull. 0 when neither is known.
+fn start_ms_of(v: &Value) -> u64 {
+    match v.get("start_ms").and_then(|v| v.as_u64()) {
+        Some(ms) if ms > 0 => ms,
+        _ => v
+            .get("started_at")
+            .and_then(|s| s.as_str())
+            .and_then(crate::riot::content::iso8601_to_epoch)
+            .map(|s| (s.max(0) as u64) * 1000)
+            .unwrap_or(0),
+    }
+}
+
+/// Whether a stored game counts for `season` ("" = every game).
+fn in_act(v: &Value, season: &str, window: Option<(u64, u64)>) -> bool {
+    if season.is_empty() {
+        return true;
+    }
+    let start = start_ms_of(v);
+    match window {
+        Some((from, to)) if start > 0 => start >= from && start < to,
+        _ => v
+            .get("season")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .eq_ignore_ascii_case(season),
+    }
+}
+
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("valorecon-test-{name}-{}", unix_secs()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_saved_store_reopens_with_its_matches() {
+        let dir = temp_dir("roundtrip");
+        let mut s = ProfileStore::open(&dir, "p1");
+        s.add("m1", json!({ "kills": 20, "start_ms": 1 }));
+        s.save();
+        let again = ProfileStore::open(&dir, "p1");
+        assert_eq!(again.count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn henrik_games_without_start_ms_are_ordered_by_started_at() {
+        let dir = temp_dir("order");
+        let mut s = ProfileStore::open(&dir, "p1");
+        // An older Riot game (mid-2025), and a newer Henrik game stored the
+        // old way: start_ms 0 plus an ISO timestamp.
+        s.add("riot", json!({ "start_ms": 1_754_000_000_000u64 }));
+        s.add("henrik", json!({ "start_ms": 0, "started_at": "2026-08-06T15:53:21.843Z" }));
+
+        // The oldest is the Riot game, not the Henrik one "from 1970".
+        assert_eq!(s.oldest_ms(), 1_754_000_000_000);
+        assert_eq!(s.delete_oldest(1), 1);
+        assert!(s.record("henrik").is_some(), "the newer Henrik game was trimmed first");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn act_stats_follow_when_a_game_was_played_not_its_stored_tag() {
+        let dir = temp_dir("acts");
+        let mut s = ProfileStore::open(&dir, "p1");
+        let act_v = (1_000_000u64, 2_000_000u64);
+        // Played in act V but tagged with act VI by an old pull.
+        s.add("old", json!({ "season": "act-vi", "start_ms": 1_500_000u64, "kills": 1, "deaths": 1 }));
+        // Played in act VI and tagged so.
+        s.add("new", json!({ "season": "act-vi", "start_ms": 2_500_000u64, "kills": 1, "deaths": 1 }));
+        // No start time: only the tag can decide.
+        s.add("bare", json!({ "season": "act-v", "kills": 1, "deaths": 1 }));
+
+        assert_eq!(s.aggregate("act-v", Some(act_v)).games, 2, "old + bare belong to act V");
+        assert_eq!(s.aggregate("act-vi", Some((2_000_000, 3_000_000))).games, 1);
+        // Without a window the stored tags rule, as before.
+        assert_eq!(s.aggregate("act-vi", None).games, 2);
+        assert_eq!(s.aggregate("", None).games, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_corrupt_store_is_kept_aside_not_overwritten() {
+        let dir = temp_dir("corrupt");
+        // What a write cut off half-way looks like.
+        let torn = r#"{"matches":{"m1":{"kills":20},"m2":{"ki"#;
+        std::fs::write(dir.join("p1.json"), torn).unwrap();
+
+        let mut s = ProfileStore::open(&dir, "p1");
+        assert_eq!(s.count(), 0);
+        s.add("m3", json!({ "kills": 5 }));
+        s.save();
+
+        // The torn original survives next to the new store, byte for byte.
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1, "no backup of the unreadable store");
+        assert_eq!(std::fs::read_to_string(backups[0].path()).unwrap(), torn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

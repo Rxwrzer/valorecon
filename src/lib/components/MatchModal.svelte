@@ -1,6 +1,8 @@
 <svelte:options runes={true} />
 <script lang="ts">
   import { api, type Scoreboard, type ScoreboardPlayer, type CachedPlayer } from "$lib/api";
+  import { partyColor } from "$lib/party";
+  import { agentColor, monogram } from "$lib/agents";
 
   let { matchId, onClose } = $props<{ matchId: string; onClose: () => void }>();
 
@@ -11,23 +13,8 @@
   let drillName = $state("");
   let drillLoading = $state(false);
 
-  const PARTY_COLORS = ["#5b8df0", "#f0883e", "#b56ad0", "#35c79a", "#f472b6"];
-  const AGENT_COLORS: Record<string, string> = {
-    Jett:"#4d7cff", Reyna:"#b56ad0", Raze:"#f0883e", Phoenix:"#ff7a3d", Neon:"#3fa9ff",
-    Iso:"#5aa9d6", Breach:"#c8623a", Sova:"#4a7fb5", Gekko:"#8fbf4d", Killjoy:"#e6bd53",
-    Cypher:"#c9d1dc", Sage:"#3fb6a8", Viper:"#3fae6a", Omen:"#5a5f9c", Harbor:"#3f9b7c",
-    KAYO:"#4a5568", Brimstone:"#c1502e", Chamber:"#d4af6a", Clove:"#d98fd0", Deadlock:"#6a8caf",
-  };
-  function agentColor(n: string): string {
-    if (!n) return "#39404d";
-    const k = n.replace(/[^a-zA-Z]/g, "");
-    if (AGENT_COLORS[k]) return AGENT_COLORS[k];
-    let h = 0; for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) & 0xffff;
-    return `hsl(${h % 360} 40% 50%)`;
-  }
-  const mono = (n: string) => (n || "").replace(/[^a-zA-Z]/g, "").slice(0, 2).toUpperCase() || "?";
+  const mono = monogram;
   function hideImg(e: Event) { (e.currentTarget as HTMLElement).style.display = "none"; }
-  const partyColor = (g: number) => g > 0 ? PARTY_COLORS[(g - 1) % PARTY_COLORS.length] : "";
 
   async function load() {
     loading = true; error = "";

@@ -102,8 +102,9 @@ pub async fn refresh_profile(tracker: State<'_, AppTracker>) -> Result<serde_jso
         let t = tracker.lock().await;
         build_history(t.content.as_ref(), &store, &history_rows)
     };
-    let act_stats = store.aggregate(&season);
-    let lifetime_stats = store.aggregate("");
+    let window = { tracker.lock().await.content.as_ref().and_then(|c| c.act_window(&season)) };
+    let act_stats = store.aggregate(&season, window);
+    let lifetime_stats = store.aggregate("", None);
 
     let deep = serde_json::json!({
         "games_total": lifetime_stats.games,
@@ -192,7 +193,8 @@ pub async fn profile_fill_recent(tracker: State<'_, AppTracker>) -> Result<serde
                     if let Some(obj) = val.as_object_mut() {
                         obj.insert("match_id".into(), r.match_id.clone().into());
                         obj.insert("start_ms".into(), r.date_ms.into());
-                        obj.insert("season".into(), season.clone().into());
+                        let game_season = if r.season_id.is_empty() { season.clone() } else { r.season_id.clone() };
+                        obj.insert("season".into(), game_season.into());
                     }
                     store.add(&r.match_id, val);
                     filled += 1;
@@ -269,8 +271,9 @@ pub async fn profile_stats(tracker: State<'_, AppTracker>) -> Result<serde_json:
 
     let dir = profile_store_dir();
     let store = ProfileStore::open(&dir, &puuid);
-    let lifetime = store.aggregate("");
-    let act = store.aggregate(&season);
+    let window = tracker.lock().await.content.as_ref().and_then(|c| c.act_window(&season));
+    let lifetime = store.aggregate("", None);
+    let act = store.aggregate(&season, window);
 
     Ok(serde_json::json!({
         "games_total": lifetime.games,
@@ -307,9 +310,12 @@ pub async fn lookup(
     riot_id: String,
     force: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let (name, tag) = match riot_id.split_once('#') {
-        Some((n, t)) => (n.to_string(), t.to_string()),
-        None => return Ok(serde_json::json!({ "error": "Enter a Riot ID like Name#TAG" })),
+    // Pasted IDs often carry stray spaces around the name or the tag.
+    let (name, tag) = match riot_id.trim().split_once('#') {
+        Some((n, t)) if !n.trim().is_empty() && !t.trim().is_empty() => {
+            (n.trim().to_string(), t.trim().to_string())
+        }
+        _ => return Ok(serde_json::json!({ "error": "Enter a Riot ID like Name#TAG" })),
     };
 
     // Serve a recent cached lookup (10 min) unless the caller forced a refresh.
@@ -342,7 +348,7 @@ pub async fn lookup(
 
     let account = match henrik.account(&name, &tag).await {
         Ok(v) => v,
-        Err(e) => return Ok(serde_json::json!({ "error": e.to_string() })),
+        Err(e) => return Ok(serde_json::json!({ "error": lookup_error_text(&e, &name, &tag) })),
     };
     let account_parsed = match parse_account(&account) {
         Some(v) => v,
@@ -406,9 +412,31 @@ pub async fn lookup(
     });
     // Cache successful lookups (those with an account) for instant repeats.
     if result.get("account").map(|a| !a.is_null()).unwrap_or(false) {
-        tracker.lock().await.lookup_cache.insert(cache_key, (std::time::Instant::now(), result.clone()));
+        let mut t = tracker.lock().await;
+        // Entries are only served for 10 minutes; drop expired ones so a long
+        // session of lookups does not keep every result in memory.
+        t.lookup_cache.retain(|_, (at, _)| at.elapsed().as_secs() < 600);
+        t.lookup_cache.insert(cache_key, (std::time::Instant::now(), result.clone()));
     }
     Ok(result)
+}
+
+/// A plain sentence for a failed account lookup, instead of "Not found" or a
+/// raw HTTP body.
+fn lookup_error_text(e: &crate::henrik::HenrikError, name: &str, tag: &str) -> String {
+    use crate::henrik::HenrikError;
+    match e {
+        HenrikError::NotFound => format!(
+            "No account named {name}#{tag}. Check the spelling; Riot IDs can be renamed."
+        ),
+        HenrikError::RateLimited => {
+            "HenrikDev rate limit reached. Try again in a minute.".to_string()
+        }
+        HenrikError::Status(401 | 403, _) => {
+            "HenrikDev rejected the API key. Check it in Settings.".to_string()
+        }
+        other => other.to_string(),
+    }
 }
 
 // ── Match scoreboard + cached player drilldown ─────────────────────────────────
@@ -779,10 +807,22 @@ async fn pull_via_riot(
                         if let Some(obj) = val.as_object_mut() {
                             obj.insert("match_id".into(), row.match_id.clone().into());
                             obj.insert("start_ms".into(), row.date_ms.into());
-                            obj.insert("season".into(), season.to_string().into());
+                            // The game's own Act, so act filtering is right for
+                            // older games; the current act only as a fallback.
+                            let game_season = if row.season_id.is_empty() {
+                                season.to_string()
+                            } else {
+                                row.season_id.clone()
+                            };
+                            obj.insert("season".into(), game_season.into());
                         }
                         store.add(&row.match_id, val);
                         added += 1;
+                        // A pull takes minutes; keep what it has so far if the
+                        // app closes before it finishes.
+                        if added % 10 == 0 {
+                            store.save();
+                        }
                         {
                             let mut t = tracker.lock().await;
                             t.pull_status.added = added;
@@ -862,6 +902,9 @@ async fn pull_via_henrik(
             }
             store.add(&match_id, val);
             added += 1;
+            if added % 10 == 0 {
+                store.save();
+            }
             {
                 let mut t = tracker.lock().await;
                 t.pull_status.added = added;
@@ -888,4 +931,22 @@ fn remote_client() -> reqwest::Client {
         .timeout(Duration::from_secs(10))
         .build()
         .expect("Failed to build HTTP client")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::henrik::HenrikError;
+
+    #[test]
+    fn lookup_errors_read_as_sentences() {
+        let nf = lookup_error_text(&HenrikError::NotFound, "Corvus", "9558");
+        assert!(nf.contains("Corvus#9558") && nf.contains("renamed"), "{nf}");
+        assert!(lookup_error_text(&HenrikError::RateLimited, "a", "b").contains("rate limit"));
+        let key = lookup_error_text(&HenrikError::Status(403, "{}".into()), "a", "b");
+        assert!(key.contains("API key"), "{key}");
+        // Anything else keeps its own description.
+        let other = lookup_error_text(&HenrikError::Status(500, "boom".into()), "a", "b");
+        assert!(other.contains("500"), "{other}");
+    }
 }

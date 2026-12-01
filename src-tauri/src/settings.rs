@@ -55,20 +55,26 @@ impl Settings {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(data) = std::fs::read_to_string(&path) {
-            serde_json::from_str(&data).unwrap_or_default()
-        } else {
-            Self::default()
+        match std::fs::read_to_string(&path) {
+            Ok(data) => match serde_json::from_str(&data) {
+                Ok(s) => s,
+                Err(e) => {
+                    // Keep the unreadable file (it holds the HenrikDev key)
+                    // rather than letting the next save replace it.
+                    let backup = path.with_extension("corrupt.json");
+                    tracing::warn!("config unreadable ({e}); kept as {}", backup.display());
+                    let _ = std::fs::rename(&path, &backup);
+                    Self::default()
+                }
+            },
+            Err(_) => Self::default(),
         }
     }
 
     pub fn save(&self) {
         let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         if let Ok(data) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, data);
+            let _ = crate::fsutil::write_atomic(&path, data.as_bytes());
         }
     }
 }

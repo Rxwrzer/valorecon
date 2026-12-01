@@ -8,7 +8,7 @@ A lightweight native Windows app for tracking VALORANT lobbies in real time. See
 
 ## Features
 
-- **Live match** — ranks, RR, peak rank, KDA / ACS / ADR / HS% / WR per player, party detection
+- **Live match** — ranks, RR, peak rank, KDA / ACS / ADR / HS% / WR per player, party detection (players who shared a party in a cached match and are on the same team now)
 - **Profile** — your RR history sparkline, act and lifetime stats, deep game history pull
 - **Player lookup** — search any player by Riot ID via HenrikDev API
 - **Smart rate limiting** — shared budget across all API calls; Riot and HenrikDev run in parallel
@@ -78,6 +78,7 @@ Use of any third-party tool is at your own discretion — but ValoRecon takes th
 
 - HenrikDev API key and settings → `%APPDATA%\ValoRecon\config.json`
 - Cached match history and stats → `%APPDATA%\ValoRecon\`
+- Rank, agent, map and season data from valorant-api.com → `%APPDATA%\ValoRecon\content_cache.json`, so the app still shows rank names when it starts offline. It is refreshed in the background every few hours.
 - No account creation, no cloud sync, no telemetry, no analytics.
 
 ## License

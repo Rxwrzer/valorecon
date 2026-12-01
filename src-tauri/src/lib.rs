@@ -1,4 +1,5 @@
 mod commands;
+mod fsutil;
 mod models;
 mod settings;
 mod tracker;

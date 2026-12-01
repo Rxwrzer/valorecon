@@ -1,10 +1,10 @@
 <svelte:options runes={true} />
 <script lang="ts">
-  const PARTY_COLORS = ['#5b8cff','#ff9f43','#a66bff','#2dd4bf','#f472b6','#a3e635'];
+  import { partyColor } from "$lib/party";
 
   let { group, confirmed } = $props<{ group: number; confirmed: boolean }>();
 
-  const color = $derived(PARTY_COLORS[(group - 1) % PARTY_COLORS.length]);
+  const color = $derived(partyColor(group));
   const label = $derived((confirmed ? "" : "~") + "P" + group);
   const title = $derived(confirmed
     ? "In your party"

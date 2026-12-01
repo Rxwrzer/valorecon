@@ -64,7 +64,22 @@ impl HenrikClient {
                 let v: Value = resp.json().await?;
                 Ok(v)
             }
-            429 => Err(HenrikError::RateLimited),
+            429 => {
+                // Hold every Henrik call sharing this budget, not just this
+                // one, until the server's window resets.
+                let header_secs = |name: &str| {
+                    resp.headers()
+                        .get(name)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<f64>().ok())
+                };
+                let wait = header_secs("retry-after")
+                    .or_else(|| header_secs("x-ratelimit-reset"))
+                    .unwrap_or(10.0)
+                    .clamp(1.0, 60.0);
+                self.limiter.lock().unwrap().pause_for(wait);
+                Err(HenrikError::RateLimited)
+            }
             404 => Err(HenrikError::NotFound),
             _ => {
                 let msg = resp.text().await.unwrap_or_default();
@@ -364,6 +379,12 @@ pub fn parse_stored_matches(data: &Value, _puuid: &str) -> (Vec<serde_json::Map<
         row.insert("draw".into(), draw.into());
         row.insert("agent".into(), agent.into());
         row.insert("season".into(), season.into());
+        // The store orders and trims games by `start_ms`; without it every
+        // Henrik game read as 1970 and was trimmed first, however recent.
+        let start_ms = crate::riot::content::iso8601_to_epoch(&started_at)
+            .map(|s| (s.max(0) as u64) * 1000)
+            .unwrap_or(0);
+        row.insert("start_ms".into(), start_ms.into());
         row.insert("started_at".into(), started_at.into());
         row.insert("party".into(), "".into());
         Some(row)
@@ -375,6 +396,34 @@ pub fn parse_stored_matches(data: &Value, _puuid: &str) -> (Vec<serde_json::Map<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stored_matches_carry_start_time_agent_uuid_and_integer_rounds() {
+        let data = json!({
+            "results": { "after": 5 },
+            "data": [{
+                "meta": { "id": "m1", "started_at": "2026-08-06T15:53:21.843Z",
+                          "season": { "id": "act-uuid" } },
+                "stats": {
+                    "team": "Blue", "kills": 20, "deaths": 10, "assists": 4, "score": 5000,
+                    "character": { "id": "agent-uuid", "name": "Jett" },
+                    "shots": { "head": 10, "body": 30, "leg": 5 },
+                    "damage": { "made": 3000 }
+                },
+                "teams": { "red": 9, "blue": 13 }
+            }]
+        });
+        let (rows, after) = parse_stored_matches(&data, "me");
+        assert_eq!(after, 5);
+        let r = &rows[0];
+        // 2026-08-06T15:53:21Z in epoch ms; 0 would sort the game as 1970.
+        assert_eq!(r["start_ms"], 1_786_031_601_000u64); // Date.parse, checked in Node
+        assert_eq!(r["agent"], "agent-uuid");
+        assert_eq!(r["season"], "act-uuid");
+        assert_eq!(r["rounds"], 22);
+        assert_eq!(r["won"], true);
+        assert_eq!(r["draw"], false);
+    }
 
     #[test]
     fn parse_matches_integer_teams() {

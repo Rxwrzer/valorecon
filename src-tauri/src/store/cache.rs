@@ -139,11 +139,8 @@ impl MatchCache {
     }
 
     pub fn save(&mut self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         if let Ok(text) = serde_json::to_string(&self.entries) {
-            let _ = std::fs::write(&self.path, text);
+            let _ = crate::fsutil::write_atomic(&self.path, text.as_bytes());
         }
         self.dirty = false;
         self.last_save_ms = now_ms();

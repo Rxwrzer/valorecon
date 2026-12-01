@@ -94,7 +94,9 @@ impl RiotClient {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|s| s.parse::<u64>().ok())
                         .unwrap_or(2);
-                    tokio::time::sleep(Duration::from_secs(wait.min(30))).await;
+                    // Pause the shared budget, so every task drawing from it
+                    // waits too; `gate` at the top of the loop does the wait.
+                    self.limiter.lock().unwrap().pause_for(wait.min(30) as f64);
                 }
                 _ => return Err(RiotApiError::Status(status)),
             }
