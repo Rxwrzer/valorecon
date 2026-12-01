@@ -398,6 +398,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn mmr_reads_the_v2_shape_the_live_api_returns() {
+        // Field names as returned by /v2/mmr on 2026-12-01.
+        let data = json!({ "data": {
+            "current_data": { "currenttier": 12, "currenttierpatched": "Gold 1",
+                              "ranking_in_tier": 58, "elo": 958 },
+            "highest_rank": { "old": false, "tier": 13, "patched_tier": "Gold 2", "season": "e11a4" }
+        }});
+        let m = parse_mmr(&data);
+        assert_eq!(m["current_tier"], 12);
+        assert_eq!(m["current_tier_name"], "Gold 1");
+        assert_eq!(m["current_rr"], 58);
+        assert_eq!(m["peak_tier"], 13);
+        assert_eq!(m["peak_tier_name"], "Gold 2");
+        assert_eq!(m["peak_season"], "e11a4");
+    }
+
+    #[test]
     fn stored_matches_carry_start_time_agent_uuid_and_integer_rounds() {
         let data = json!({
             "results": { "after": 5 },
