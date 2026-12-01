@@ -130,16 +130,27 @@ pub struct ParsedMatch {
 
 pub fn parse_pregame_match(data: &Value) -> ParsedMatch {
     let map = data.get("MapID").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let allies = data
-        .get("AllyTeam")
+    let ally_team = data.get("AllyTeam");
+    let allies = ally_team
         .and_then(|t| t.get("Players"))
         .and_then(|p| p.as_array());
+    // Agent select shows only our own side; its real colour is in TeamID.
+    let side = ally_team
+        .and_then(|t| t.get("TeamID"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Blue")
+        .to_string();
     let mut players = vec![];
     if let Some(arr) = allies {
         for p in arr {
+            let puuid = p.get("Subject").and_then(|v| v.as_str()).unwrap_or("");
+            if puuid.is_empty() {
+                continue; // an empty slot, not a player
+            }
             players.push(RawPlayer {
-                puuid: p.get("Subject").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                team: "Blue".to_string(),
+                puuid: puuid.to_string(),
+                team: side.clone(),
                 agent: p.get("CharacterID").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 incognito: p.get("Incognito").and_then(|v| v.as_bool()).unwrap_or(false),
                 level: p.get("PlayerIdentity").and_then(|id| id.get("AccountLevel"))
@@ -160,9 +171,13 @@ pub fn parse_coregame_match(data: &Value) -> ParsedMatch {
     let mut players = vec![];
     if let Some(arr) = players_arr {
         for p in arr {
+            let puuid = p.get("Subject").and_then(|v| v.as_str()).unwrap_or("");
+            if puuid.is_empty() {
+                continue;
+            }
             let team = p.get("TeamID").and_then(|v| v.as_str()).unwrap_or("").to_string();
             players.push(RawPlayer {
-                puuid: p.get("Subject").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                puuid: puuid.to_string(),
                 team,
                 agent: p.get("CharacterID").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 incognito: p.get("Incognito").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -622,5 +637,49 @@ mod match_stats_tests {
         assert_eq!(m["a"]["damage"], 200.0);
         // And the combat score falls back to stats.score.
         assert_eq!(m["a"]["score"], 9999.0);
+    }
+}
+
+#[cfg(test)]
+mod live_match_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pregame_reads_our_side_and_skips_empty_slots() {
+        let data = json!({
+            "MapID": "/Game/Maps/Ascent/Ascent",
+            "AllyTeam": { "TeamID": "Red", "Players": [
+                { "Subject": "p1", "CharacterID": "agent-1", "Incognito": true,
+                  "PlayerIdentity": { "AccountLevel": 120, "HideAccountLevel": true },
+                  "SeasonalBadgeInfo": { "Rank": 15 } },
+                { "Subject": "", "CharacterID": "" }
+            ]}
+        });
+        let m = parse_pregame_match(&data);
+        assert_eq!(m.players.len(), 1, "an empty slot became a player");
+        let p = &m.players[0];
+        assert_eq!(p.team, "Red");
+        assert_eq!(p.agent, "agent-1");
+        assert!(p.incognito && p.hide_level);
+        assert_eq!((p.level, p.tier), (120, 15));
+    }
+
+    #[test]
+    fn pregame_without_a_team_id_falls_back_to_blue() {
+        let data = json!({ "AllyTeam": { "Players": [{ "Subject": "p1" }] } });
+        assert_eq!(parse_pregame_match(&data).players[0].team, "Blue");
+    }
+
+    #[test]
+    fn coregame_keeps_both_teams_and_skips_empty_slots() {
+        let data = json!({ "MapID": "m", "Players": [
+            { "Subject": "a", "TeamID": "Blue", "CharacterID": "x" },
+            { "Subject": "b", "TeamID": "Red", "CharacterID": "y" },
+            { "Subject": "", "TeamID": "Red" }
+        ]});
+        let m = parse_coregame_match(&data);
+        let teams: Vec<(&str, &str)> = m.players.iter().map(|p| (p.puuid.as_str(), p.team.as_str())).collect();
+        assert_eq!(teams, vec![("a", "Blue"), ("b", "Red")]);
     }
 }
