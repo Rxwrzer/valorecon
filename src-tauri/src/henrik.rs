@@ -398,6 +398,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn account_reads_the_v1_shape_and_a_bare_card_id() {
+        // v1 /account as returned on 2026-12-01: card is an object of URLs.
+        let data = json!({ "data": {
+            "puuid": "pu", "region": "eu", "account_level": 146, "name": "Corvus", "tag": "9558",
+            "card": { "small": "s.png", "large": "l.png", "wide": "w.png", "id": "cid" }
+        }});
+        let a = parse_account(&data).unwrap();
+        assert_eq!((a["name"].as_str(), a["tag"].as_str()), (Some("Corvus"), Some("9558")));
+        assert_eq!(a["region"], "eu");
+        assert_eq!(a["level"], 146);
+        assert_eq!(a["card"], "l.png");
+
+        // Other shapes give the card as a bare id.
+        let bare = json!({ "data": { "name": "x", "tag": "y", "card": "abc" } });
+        assert_eq!(
+            parse_account(&bare).unwrap()["card"],
+            "https://media.valorant-api.com/playercards/abc/largeart.png"
+        );
+        // No data at all is no account.
+        assert!(parse_account(&json!({})).is_none());
+    }
+
+    #[test]
     fn mmr_reads_the_v2_shape_the_live_api_returns() {
         // Field names as returned by /v2/mmr on 2026-12-01.
         let data = json!({ "data": {
