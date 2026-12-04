@@ -37,6 +37,17 @@
     fillRecent();
   }
   load();
+  // A pull keeps running in the backend while this view is closed. Ask once
+  // on open, so coming back shows its progress instead of a fresh Pull button
+  // that only answers "Pull already running".
+  let alive = true;
+  pollPull(true);
+  $effect(() => () => {
+    // Leaving the view stops the progress polling; the pull itself goes on.
+    alive = false;
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = null;
+  });
 
   // Auto-fill recent history rows that have no stats yet (showing "—").
   async function fillRecent() {
@@ -98,15 +109,26 @@
     pullRunning = true; pullMsg = ""; pullMsgClass = "pullmsg";
     try {
       const r = await api.profilePullStart(n, max);
-      if (r.error) { pullMsgClass = "pullmsg b"; pullMsg = r.error; pullRunning = false; return; }
+      if (r.error) {
+        // One is already under way: follow it instead of giving up.
+        if (/already running/i.test(r.error)) { schedulePollPull(); return; }
+        pullMsgClass = "pullmsg b"; pullMsg = r.error; pullRunning = false; return;
+      }
     } catch { pullRunning = false; return; }
     schedulePollPull();
   }
   async function stopPull() { try { await api.profilePullCancel(); } catch {} }
-  function schedulePollPull() { if (pollTimer) clearTimeout(pollTimer); pollTimer = setTimeout(pollPull, 800); }
-  async function pollPull() {
+  function schedulePollPull() {
+    if (!alive) return;
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => pollPull(), 800);
+  }
+  /** `onOpen`: only pick up a pull that is still running; a finished one's
+   * "Done" message from earlier is not news. */
+  async function pollPull(onOpen = false) {
     let st;
-    try { st = await api.profilePullStatus(); } catch { schedulePollPull(); return; }
+    try { st = await api.profilePullStatus(); } catch { if (!onOpen) schedulePollPull(); return; }
+    if (onOpen && !st.running) return;
     pullRunning = st.running;
     if (st.running) {
       const of = st.want_max ? "" : ` / ${st.target}`;
