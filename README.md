@@ -43,7 +43,9 @@ ValoRecon reads from VALORANT's local client API (the same endpoint the game its
 | Player lookup, stored match history | HenrikDev API (optional, requires free key) |
 | Agent/map/rank assets | [valorant-api.com](https://valorant-api.com) |
 
-**Rate limits:** Riot's local API allows ~45 requests/60s. ValoRecon tracks this with a shared sliding-window limiter and never sends more. Stats for all 10 lobby players fill in parallel within ~2 minutes on a fresh lobby; subsequent games reuse cached data.
+**Rate limits:** Riot's local API allows ~45 requests/60s. ValoRecon tracks this with a shared sliding-window limiter and never sends more. Stats for all 10 lobby players fill in parallel within ~2 minutes on a fresh lobby; subsequent games reuse cached data. If Riot or HenrikDev answers "too many requests", every request sharing that budget pauses for the time the server asks.
+
+**Region:** read from VALORANT's own log (`ShooterGame.log`). On a fresh install the log may not name a server yet; set the region in Settings and ValoRecon uses it instead of guessing.
 
 ## Building from source
 
