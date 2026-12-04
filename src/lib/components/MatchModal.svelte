@@ -39,10 +39,17 @@
     }));
   });
 
+  // The latest click wins: an earlier player's stats answering last must not
+  // show under the name of the player clicked after.
+  let drillSeq = 0;
   async function openPlayer(p: ScoreboardPlayer) {
+    const seq = ++drillSeq;
     drillName = p.name || p.agent || "Player";
     drillLoading = true; drill = null;
-    try { drill = await api.playerCachedStats(p.puuid); } catch { drill = null; }
+    let d: CachedPlayer | null;
+    try { d = await api.playerCachedStats(p.puuid); } catch { d = null; }
+    if (seq !== drillSeq) return;
+    drill = d;
     drillLoading = false;
   }
   function kda(k: number, d: number, a: number) { return d > 0 ? ((k + a) / d).toFixed(2) : (k + a).toFixed(2); }
