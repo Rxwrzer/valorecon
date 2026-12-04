@@ -23,11 +23,17 @@
     }
   });
 
+  // A newer search wins: an older one that answers last must not replace it.
+  let lookupSeq = 0;
   async function doLookup(force = false) {
     const id = riotId.trim();
     if (!id) return;
+    const seq = ++lookupSeq;
     loading = true; result = null;
-    try { result = await api.lookup(id, force); } catch { result = { error: "Bridge error." }; }
+    let r: LookupResult;
+    try { r = await api.lookup(id, force); } catch { r = { error: "Bridge error." }; }
+    if (seq !== lookupSeq) return;
+    result = r;
     loading = false;
   }
 
