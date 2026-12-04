@@ -229,18 +229,18 @@ async fn do_poll(tracker: Arc<Mutex<Tracker>>, http: &reqwest::Client) -> Result
     let lockfile = read_lockfile()?;
 
     // Get/refresh credentials
-    let (creds, _has_content, client_version) = {
+    let (creds, _has_content, client_version, region_override) = {
         let t = tracker.lock().await;
         let c = t.creds.clone();
         let content_version = t.content.as_ref().map(|c| c.client_version.clone()).unwrap_or_default();
-        (c, t.content.is_some(), content_version)
+        (c, t.content.is_some(), content_version, t.settings.region_override.clone())
     };
 
     let local_http = make_local_client();
     let creds = match creds {
         Some(c) => c,
         None => {
-            let c = get_credentials(&local_http, &lockfile, &client_version).await
+            let c = get_credentials(&local_http, &lockfile, &client_version, &region_override).await
                 .map_err(|e| PollError::Api(e.to_string()))?;
             let mut t = tracker.lock().await;
             t.creds = Some(c.clone());

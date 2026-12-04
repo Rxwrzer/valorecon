@@ -13,6 +13,20 @@ pub enum LocalError {
     Status(u16),
     #[error("Missing field in entitlements response")]
     MissingField,
+    #[error("Region not detected yet; set it in Settings if this persists")]
+    RegionUnknown,
+}
+
+/// Riot's (glz region, pd shard) for a region as entered in Settings.
+/// LATAM and BR are served from the NA shard.
+pub fn region_shard_for(region: &str) -> Option<(String, String)> {
+    let r = region.trim().to_lowercase();
+    let shard = match r.as_str() {
+        "eu" | "na" | "ap" | "kr" => r.clone(),
+        "latam" | "br" => "na".to_string(),
+        _ => return None,
+    };
+    Some((r, shard))
 }
 
 #[derive(Debug, Clone)]
@@ -25,10 +39,15 @@ pub struct Credentials {
     pub client_version: String,
 }
 
+/// `region_override` is the region from Settings, used when the game log does
+/// not reveal one yet. Without either, this fails rather than guessing: a
+/// guessed NA made every request go to the wrong servers, whose 404s read as
+/// "not in a match", so the app sat on the menu screen during real games.
 pub async fn get_credentials(
     client: &reqwest::Client,
     lockfile: &Lockfile,
     version: &str,
+    region_override: &str,
 ) -> Result<Credentials, LocalError> {
     let raw = format!("riot:{}", lockfile.password);
     let auth = "Basic ".to_string() + &STANDARD.encode(raw.as_bytes());
@@ -46,7 +65,9 @@ pub async fn get_credentials(
     let access_token = body["accessToken"].as_str().ok_or(LocalError::MissingField)?.to_string();
     let entitlements_jwt = body["token"].as_str().ok_or(LocalError::MissingField)?.to_string();
     let puuid = body["subject"].as_str().ok_or(LocalError::MissingField)?.to_string();
-    let (region, shard) = detect_region().unwrap_or_else(|| ("na".into(), "na".into()));
+    let (region, shard) = detect_region()
+        .or_else(|| region_shard_for(region_override))
+        .ok_or(LocalError::RegionUnknown)?;
     Ok(Credentials {
         access_token,
         entitlements_jwt,
@@ -101,6 +122,18 @@ mod tests {
     fn parses_glz_region() {
         let log = "https://glz-na-1.na.a.pvp.net/something";
         assert_eq!(parse_region_from_log(log), Some(("na".into(), "na".into())));
+    }
+
+    #[test]
+    fn settings_regions_map_to_riot_servers() {
+        assert_eq!(region_shard_for("EU"), Some(("eu".into(), "eu".into())));
+        assert_eq!(region_shard_for("kr"), Some(("kr".into(), "kr".into())));
+        // LATAM and BR live on the NA shard.
+        assert_eq!(region_shard_for("br"), Some(("br".into(), "na".into())));
+        assert_eq!(region_shard_for("latam"), Some(("latam".into(), "na".into())));
+        // "Auto-detect" (empty) or junk gives nothing, so no region is guessed.
+        assert_eq!(region_shard_for(""), None);
+        assert_eq!(region_shard_for("mars"), None);
     }
 
     #[test]
