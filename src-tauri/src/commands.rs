@@ -861,6 +861,7 @@ async fn pull_via_henrik(
     let mut store = ProfileStore::open(dir, puuid);
     let known = store.known_ids();
     let mut added = 0i32;
+    let mut healed = 0i32;
     let mut page = 1u32; // HenrikDev stored-matches is 1-indexed (page=0 → HTTP 400)
 
     loop {
@@ -890,7 +891,14 @@ async fn pull_via_henrik(
 
         for game in &games {
             let match_id = game.get("match_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if known.contains(&match_id) { continue; }
+            if known.contains(&match_id) {
+                // Games stored before the draw flag existed say only won=false
+                // for a draw. Henrik's per-team rounds settle it: heal them.
+                if store.heal_result(&match_id, game) {
+                    healed += 1;
+                }
+                continue;
+            }
             if added >= target { break; }
 
             let mut val = serde_json::Value::Object(game.clone());
@@ -921,6 +929,9 @@ async fn pull_via_henrik(
         page += 1;
     }
 
+    if healed > 0 {
+        tracing::info!("healed the result of {healed} stored games from HenrikDev rounds");
+    }
     store.set_scanned(store.count());
     store.save();
     added

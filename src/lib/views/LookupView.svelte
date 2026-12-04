@@ -45,14 +45,19 @@
     let k = 0, d = 0, a = 0, score = 0, rounds = 0, dmg = 0, hsW = 0, wW = 0, wins = 0, decided = 0;
     const agentCount: Record<string, number> = {};
     const agentIcon: Record<string, string> = {};
-    const isDraw = (g: typeof gs[number]) => g.my_rounds > 0 && g.my_rounds === g.enemy_rounds;
+    // Equal rounds is a draw; 0–0 means the result is unknown. Neither is a
+    // win or a loss (a missing result used to count as a loss).
+    const isUndecided = (g: typeof gs[number]) => g.my_rounds === g.enemy_rounds;
     for (const g of gs) {
       k += g.kills; d += g.deaths; a += g.assists;
-      score += g.score || 0; rounds += g.rounds || 0; dmg += g.damage || 0;
+      // ACS/ADR are per round: add score and damage only for games whose
+      // round count is known, or a game without rounds inflates the rate.
+      if ((g.rounds || 0) > 0) {
+        score += g.score || 0; rounds += g.rounds; dmg += g.damage || 0;
+      }
       const w = g.rounds || 1;
       hsW += (g.hs || 0) * w; wW += w;
-      // Draws count as neither a win nor a loss.
-      if (!isDraw(g)) {
+      if (!isUndecided(g)) {
         if (g.my_rounds > g.enemy_rounds) { wins++; decided++; }
         else { decided++; }
       }
@@ -65,8 +70,8 @@
     const topAgent = Object.entries(agentCount).sort((x, y) => y[1] - x[1])[0]?.[0] ?? "—";
     const topAgentGames = topAgent === "—" ? 0 : agentCount[topAgent];
     // oldest → newest for the form strip; cap to the last 10 so the strip stays tidy.
-    // Draws render as a neutral pip (null).
-    const form = [...gs].reverse().map((g) => isDraw(g) ? null : g.my_rounds > g.enemy_rounds).slice(-10);
+    // Draws and unknown results render as a neutral pip (null).
+    const form = [...gs].reverse().map((g) => isUndecided(g) ? null : g.my_rounds > g.enemy_rounds).slice(-10);
     return {
       games: n,
       kda: d > 0 ? ((k + a) / d).toFixed(2) : (k + a).toFixed(2),
@@ -221,7 +226,8 @@
   {:else}
     <div class="matches">
       {#each result.matches! as g}
-        {@const draw = g.my_rounds > 0 && g.my_rounds === g.enemy_rounds}
+        {@const unknown = g.my_rounds === 0 && g.enemy_rounds === 0}
+        {@const draw = unknown || g.my_rounds === g.enemy_rounds}
         {@const won = !draw && g.my_rounds > g.enemy_rounds}
         {@const macs = g.rounds > 0 ? Math.round(g.score / g.rounds) : null}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -239,7 +245,7 @@
           </div>
           <div class="result">
             <div class="rr2 mono">{g.my_rounds}–{g.enemy_rounds}</div>
-            <div class="wl">{draw ? "Draw" : won ? "Victory" : "Defeat"}</div>
+            <div class="wl">{unknown ? "—" : draw ? "Draw" : won ? "Victory" : "Defeat"}</div>
           </div>
           <div class="kda">
             <div class="nums mono"><b>{g.kills}</b> / {g.deaths} / {g.assists}</div>

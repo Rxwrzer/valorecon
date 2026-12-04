@@ -56,6 +56,25 @@ impl ProfileStore {
         self.data.matches.insert(match_id.to_string(), rec);
     }
 
+    /// Fills in `won`/`draw` for a stored game that predates the draw flag,
+    /// from a freshly parsed row that knows both teams' rounds. Only records
+    /// without a `draw` field are touched, so a settled result never changes.
+    /// Returns whether the record was updated.
+    pub fn heal_result(&mut self, match_id: &str, fresh: &serde_json::Map<String, Value>) -> bool {
+        let Some(rec) = self.data.matches.get_mut(match_id).and_then(|v| v.as_object_mut()) else {
+            return false;
+        };
+        if rec.contains_key("draw") {
+            return false;
+        }
+        let (Some(won), Some(draw)) = (fresh.get("won").cloned(), fresh.get("draw").cloned()) else {
+            return false;
+        };
+        rec.insert("won".into(), won);
+        rec.insert("draw".into(), draw);
+        true
+    }
+
     pub fn known_ids(&self) -> HashSet<String> {
         self.data.matches.keys().cloned().collect()
     }
@@ -239,6 +258,29 @@ mod tests {
         // Without a window the stored tags rule, as before.
         assert_eq!(s.aggregate("act-vi", None).games, 2);
         assert_eq!(s.aggregate("", None).games, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn heal_result_fixes_only_games_without_a_draw_flag() {
+        let dir = temp_dir("heal");
+        let mut s = ProfileStore::open(&dir, "p1");
+        // A 14-14 draw stored before the flag existed: reads as a loss.
+        s.add("old", json!({ "won": false, "rounds": 28 }));
+        // A settled game must never be rewritten.
+        s.add("settled", json!({ "won": true, "draw": false, "rounds": 24 }));
+
+        let fresh = |won: bool, draw: bool| {
+            let mut m = serde_json::Map::new();
+            m.insert("won".into(), won.into());
+            m.insert("draw".into(), draw.into());
+            m
+        };
+        assert!(s.heal_result("old", &fresh(false, true)));
+        assert_eq!(s.record("old").unwrap()["draw"], true);
+        assert!(!s.heal_result("settled", &fresh(false, true)));
+        assert_eq!(s.record("settled").unwrap()["won"], true);
+        assert!(!s.heal_result("missing", &fresh(true, false)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
