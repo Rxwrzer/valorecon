@@ -55,7 +55,12 @@
     filling = true;
     try {
       const r = await api.profileFillRecent();
-      if (r.filled > 0 && profile) profile = { ...profile, history: r.history };
+      if (r.filled > 0 && profile) {
+        profile = { ...profile, history: r.history };
+        // The new games also count towards the act and lifetime numbers.
+        const d = await api.profileStats();
+        if (profile && !d.error) profile = { ...profile, deep: d as ProfileDeep };
+      }
     } catch {}
     filling = false;
   }
