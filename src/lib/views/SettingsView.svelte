@@ -52,8 +52,12 @@
   async function save() {
     saving = true;
     try {
+      // The key field is never prefilled (it shows only a hint), so an empty
+      // field means "unchanged". Sending it anyway wiped the stored key
+      // whenever any other setting was saved.
+      const key = keyInput.trim();
       await api.saveSettings({
-        henrik_key: keyInput,
+        ...(key ? { henrik_key: key } : {}),
         region_override: regionValue,
         poll_seconds: pollSeconds,
         henrik_rate_limit: henrikRateLimit,
