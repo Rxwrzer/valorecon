@@ -421,6 +421,22 @@ pub async fn lookup(
     Ok(result)
 }
 
+/// "HDEV…ab12" for the settings field: enough to recognise the key without
+/// showing it. Counted in characters, not bytes: byte slicing panicked on a
+/// pasted key containing a non-ASCII character.
+fn key_hint(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() > 8 {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}…{tail}")
+    } else if !chars.is_empty() {
+        "set".into()
+    } else {
+        String::new()
+    }
+}
+
 /// A plain sentence for a failed account lookup, instead of "Not found" or a
 /// raw HTTP body.
 fn lookup_error_text(e: &crate::henrik::HenrikError, name: &str, tag: &str) -> String {
@@ -578,13 +594,7 @@ pub async fn get_settings(tracker: State<'_, AppTracker>) -> Result<AppSettings,
         region_override: s.region_override.clone(),
         poll_seconds: s.poll_seconds,
         has_key: !s.henrik_key.is_empty(),
-        key_hint: if s.henrik_key.len() > 8 {
-            format!("{}…{}", &s.henrik_key[..4], &s.henrik_key[s.henrik_key.len()-4..])
-        } else if !s.henrik_key.is_empty() {
-            "set".into()
-        } else {
-            String::new()
-        },
+        key_hint: key_hint(&s.henrik_key),
         profile_pull_target: s.profile_pull_target,
         pull_source: s.pull_source.clone(),
         always_on_top: s.always_on_top,
@@ -639,11 +649,7 @@ pub async fn save_settings(
         region_override: s.region_override.clone(),
         poll_seconds: s.poll_seconds,
         has_key: !s.henrik_key.is_empty(),
-        key_hint: if s.henrik_key.len() > 8 {
-            format!("{}…{}", &s.henrik_key[..4], &s.henrik_key[s.henrik_key.len()-4..])
-        } else if !s.henrik_key.is_empty() {
-            "set".into()
-        } else { String::new() },
+        key_hint: key_hint(&s.henrik_key),
         profile_pull_target: s.profile_pull_target,
         pull_source: s.pull_source.clone(),
         always_on_top: s.always_on_top,
@@ -948,6 +954,15 @@ fn remote_client() -> reqwest::Client {
 mod tests {
     use super::*;
     use crate::henrik::HenrikError;
+
+    #[test]
+    fn key_hint_never_splits_a_character() {
+        assert_eq!(key_hint("HDEV-1234-5678-abcd"), "HDEV…abcd");
+        // A pasted key with a typographic dash: byte slicing panicked here.
+        assert_eq!(key_hint("HDEV–1234-5678–ab—d"), "HDEV…ab—d");
+        assert_eq!(key_hint("short"), "set");
+        assert_eq!(key_hint(""), "");
+    }
 
     #[test]
     fn lookup_errors_read_as_sentences() {

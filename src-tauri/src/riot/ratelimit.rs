@@ -54,7 +54,12 @@ impl RateLimiter {
     }
 
     fn prune(&mut self) {
-        let cutoff = Instant::now() - self.window;
+        // Instant counts from boot on Windows; in the first `window` after
+        // boot there is nothing older to prune, and the plain subtraction
+        // would underflow and panic.
+        let Some(cutoff) = Instant::now().checked_sub(self.window) else {
+            return;
+        };
         while self.timestamps.front().map_or(false, |&t| t < cutoff) {
             self.timestamps.pop_front();
         }
