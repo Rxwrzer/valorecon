@@ -956,6 +956,37 @@ mod tests {
     use crate::henrik::HenrikError;
 
     #[test]
+    fn history_rows_take_their_result_and_stats_from_the_store() {
+        use crate::riot::parse::CompUpdateRow;
+        let dir = std::env::temp_dir().join(format!("valorecon-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = ProfileStore::open(&dir, "me");
+        store.add("won", serde_json::json!({ "won": true, "draw": false, "kills": 20, "deaths": 10,
+            "assists": 3, "headshots": 25, "bodyshots": 70, "legshots": 5 }));
+        // A draw stored the new way: draw wins over won.
+        store.add("drawn", serde_json::json!({ "won": false, "draw": true, "kills": 9, "deaths": 9 }));
+
+        let row = |id: &str, rr: i32| CompUpdateRow {
+            match_id: id.into(), tier: 12, rr_after: 50, rr_change: rr, elo: 1250,
+            map: "/Game/Maps/Ascent/Ascent".into(), date_ms: 1, season_id: String::new(),
+        };
+        let rows = vec![row("won", 18), row("drawn", 0), row("missing", -15)];
+        let h = build_history(None, &store, &rows);
+
+        assert_eq!(h[0]["result"], "win");
+        assert_eq!(h[0]["kills"], 20);
+        assert_eq!(h[0]["hs"], 25);
+        assert_eq!(h[1]["result"], "draw");
+        // Not in the store: no result and no stats, so the row shows "—"
+        // and the frontend falls back to the RR sign.
+        assert_eq!(h[2]["result"], "");
+        assert_eq!(h[2]["kills"], -1);
+        // Without content the map name falls back to the path's last part.
+        assert_eq!(h[0]["map_name"], "Ascent");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn key_hint_never_splits_a_character() {
         assert_eq!(key_hint("HDEV-1234-5678-abcd"), "HDEV…abcd");
         // A pasted key with a typographic dash: byte slicing panicked here.
