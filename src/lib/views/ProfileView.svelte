@@ -59,10 +59,19 @@
 
   // Form pips + RR area chart from history (oldest → newest).
   const chrono = $derived.by(() => (profile?.history ? [...profile.history].reverse() : []));
+  // One outcome per game, used by the form strip and the match rows alike:
+  // the stored result when there is one, else the RR sign. 0 RR without a
+  // stored result is unknown (a draw, or a loss the rank shield absorbed) —
+  // it used to show a green pip while being counted as a loss.
+  type Outcome = "win" | "loss" | "draw" | "";
+  const outcomeOf = (h: { result?: string; rr_change: number }): Outcome =>
+    (h.result as Outcome) || (h.rr_change > 0 ? "win" : h.rr_change < 0 ? "loss" : "");
   const form = $derived.by(() => {
     const c = chrono.slice(-12);
-    const wins = c.filter((h) => h.rr_change > 0).length;
-    return { pips: c.map((h) => h.rr_change >= 0), wins, losses: c.length - wins, n: c.length };
+    const pips = c.map(outcomeOf);
+    const wins = pips.filter((o) => o === "win").length;
+    const losses = pips.filter((o) => o === "loss").length;
+    return { pips, wins, losses, n: c.length };
   });
   // Chart is drawn in real pixels (width bound to its container) so nothing is
   // stretched, and the Y scale keeps a minimum span so small RR swings stay small.
@@ -173,7 +182,7 @@
       <div class="hero-form">
         <div class="lbl">Last {form.n} · Form</div>
         <div class="pips">
-          {#each form.pips as up}<span class="pip {up ? 'w' : 'l'}">{up ? "W" : "L"}</span>{/each}
+          {#each form.pips as o}<span class="pip {o === 'win' ? 'w' : o === 'loss' ? 'l' : 'd'}">{o === "win" ? "W" : o === "loss" ? "L" : o === "draw" ? "D" : "–"}</span>{/each}
         </div>
         <div class="rec"><b>{form.wins}</b>W · <b>{form.losses}</b>L</div>
       </div>
@@ -280,8 +289,8 @@
       {#each profile.history as h}
         {@const hasStats = h.kills >= 0}
         {@const up = h.rr_change >= 0}
-        {@const outcome = h.result || (up ? "win" : "loss")}
-        {@const label = outcome === "win" ? "Won" : outcome === "draw" ? "Draw" : "Lost"}
+        {@const outcome = outcomeOf(h) || "draw"}
+        {@const label = outcomeOf(h) === "" ? "±0" : outcome === "win" ? "Won" : outcome === "draw" ? "Draw" : "Lost"}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="m {outcome} clickable" onclick={() => (openMatchId = h.match_id)} title="View scoreboard">
@@ -343,7 +352,7 @@
   .hero-form .lbl { font-size: 10px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 8px; }
   .pips { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
   .pip { width: 15px; height: 15px; border-radius: 4px; display: grid; place-items: center; font-family: var(--disp); font-size: 9px; font-weight: 800; color: #0b0c10; }
-  .pip.w { background: var(--good); } .pip.l { background: var(--bad); }
+  .pip.w { background: var(--good); } .pip.l { background: var(--bad); } .pip.d { background: var(--warn); }
   .hero-form .rec { margin-top: 9px; font-size: 12px; font-weight: 600; color: var(--muted); }
   .hero-form .rec b { color: var(--text); font-family: var(--disp); font-weight: 800; }
 
