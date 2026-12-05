@@ -209,7 +209,8 @@ export const api = {
   profilePullCancel: (): Promise<void> => invoke("profile_pull_cancel"),
   profileStats: (): Promise<ProfileDeep & { error?: string }> =>
     invoke("profile_stats"),
-  profileDeleteOldest: (n: number): Promise<{ removed: number; games_total: number }> =>
+  /** Resolves to the number of games removed. */
+  profileDeleteOldest: (n: number): Promise<number> =>
     invoke("profile_delete_oldest", { n }),
 
   lookup: (riotId: string, force = false): Promise<LookupResult> => invoke("lookup", { riotId, force }),

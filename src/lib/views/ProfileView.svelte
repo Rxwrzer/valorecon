@@ -267,9 +267,19 @@
       <span class="spacer"></span>
       <div class="pullgrp">
         <input type="number" min="1" value="20" style="width:70px;padding:8px 10px" id="delN" />
-        <button class="ghost danger" onclick={async () => {
+        <!-- Disabled during a pull: the pull saves its own copy of the store
+             and would put deleted games back. Errors and the result show in
+             the pull message instead of vanishing. -->
+        <button class="ghost danger" disabled={pullRunning} onclick={async () => {
           const n = parseInt((document.getElementById('delN') as HTMLInputElement)?.value || '0');
-          if (n <= 0) return; await api.profileDeleteOldest(n); load();
+          if (n <= 0) return;
+          try {
+            const removed = await api.profileDeleteOldest(n);
+            pullMsgClass = "pullmsg"; pullMsg = `Deleted the ${removed} oldest stored games.`;
+          } catch (e) {
+            pullMsgClass = "pullmsg b"; pullMsg = String(e);
+          }
+          load();
         }}>Delete oldest</button>
       </div>
     </div>

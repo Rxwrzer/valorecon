@@ -168,6 +168,11 @@ pub async fn profile_fill_recent(tracker: State<'_, AppTracker>) -> Result<serde
     use crate::riot::parse::extract_all_match_stats;
     let (puuid, season, creds, limiter) = {
         let t = tracker.lock().await;
+        // A running pull saves its own copy of the store over the file and
+        // would drop what this adds; it fetches these games anyway.
+        if t.pull_status.running {
+            return Ok(serde_json::json!({ "history": [], "filled": 0 }));
+        }
         let creds = t.creds.clone().ok_or("Not connected — launch VALORANT first")?;
         let season = t.content.as_ref().map(|c| c.current_season.clone()).unwrap_or_default();
         (creds.puuid.clone(), season, creds, t.limiter.clone())
@@ -293,6 +298,11 @@ pub async fn profile_delete_oldest(
 ) -> Result<i32, String> {
     let puuid = {
         let t = tracker.lock().await;
+        // A running pull holds its own copy of the store and saves it over
+        // the file, which would silently put the deleted games back.
+        if t.pull_status.running {
+            return Err("Stop the running pull first".into());
+        }
         t.creds.as_ref().map(|c| c.puuid.clone()).ok_or("Not connected")?
     };
     let dir = profile_store_dir();
