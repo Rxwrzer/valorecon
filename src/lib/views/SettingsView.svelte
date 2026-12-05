@@ -92,9 +92,16 @@
     updateStatus = "installing";
     try {
       const update = await check();
-      await update?.downloadAndInstall();
-    } catch {
+      if (!update) {
+        // Nothing to install any more (already updated meanwhile); without
+        // this the page stayed on "installing" for good.
+        updateStatus = "uptodate";
+        return;
+      }
+      await update.downloadAndInstall();
+    } catch (e) {
       updateStatus = "error";
+      updateVersion = String(e);
     }
   }
 </script>

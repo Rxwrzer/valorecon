@@ -35,7 +35,13 @@
     updating = true;
     try {
       const u = await check();
-      await u?.downloadAndInstall();
+      if (!u) {
+        // Already up to date: drop the pill instead of spinning forever.
+        updateVersion = "";
+        updating = false;
+        return;
+      }
+      await u.downloadAndInstall();
     } catch { updating = false; }
   }
 
